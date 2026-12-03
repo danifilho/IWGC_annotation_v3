@@ -1,0 +1,67 @@
+--- a/rules/genemark/run_genemark_es.smk	2026-12-03 15:34:00
++++ b/rules/genemark/run_genemark_es.smk	2026-12-03 15:34:00
+@@ -29,7 +29,9 @@
+     threads: workflow.cores
+     resources:
+         mem_mb=int(config['slurm_args']['mem_of_node']),
+-        runtime=int(config['slurm_args']['max_runtime'])
++        runtime=int(config['slurm_args']['max_runtime']),
++        # Weed_lab patch: reserve node-local disk for the GeneMark-ES working files
++        slurm_extra="--tmp=100G"
+     params:
+         outdir=lambda wildcards: f"output/{wildcards.sample}/GeneMark-ES",
+         min_contig=config.get("min_contig", 10000),
+@@ -50,8 +52,24 @@
+ 
+         GMES_CORES=$(python3 -c "txt=open('/proc/cpuinfo').read(); c=[l.split(':')[-1].strip() for l in txt.splitlines() if l.startswith('cpu cores')]; s=set(l.split(':')[-1].strip() for l in txt.splitlines() if l.startswith('physical id')); total=int(c[0])*max(1,len(s)) if c else 0; print(min({threads},total) if 0<total<{threads} else {threads})" 2>/dev/null || echo {threads})
+ 
+-        cd {params.outdir}
++        # Weed_lab patch (Alopecurus myosuroides, 3.6 Gb): GeneMark-ES writes ~300k
++        # files for this genome, which exceeds the scratch file-count limit
++        # (1M per user). Run it on the node-local disk (SLURM TmpFS /tmp/local)
++        # and copy back only genemark.gtf; gmes.log goes to the output dir as before.
++        OUT_ABS=$(readlink -f {params.outdir})
++        GM_BASE=/tmp/local/${{SLURM_JOB_ID:-none}}
++        if [ ! -d "$GM_BASE" ] || [ ! -w "$GM_BASE" ]; then GM_BASE=/tmp/local; fi
++        if [ ! -d "$GM_BASE" ] || [ ! -w "$GM_BASE" ]; then GM_BASE=/tmp; fi
++        GM_TMP=$(mktemp -d "$GM_BASE/gmes_{wildcards.sample}_XXXXXX")
++        trap 'rm -rf "$GM_TMP"' EXIT
++        echo "GeneMark-ES working directory: $GM_TMP on $(hostname); $(df -h "$GM_BASE" | tail -1)" > $LOG_ABS
++        save_gm_logs() {{
++            mkdir -p "$OUT_ABS/failed_run_logs"
++            ( cd "$GM_TMP" && find . -name '*.log' -size -100M -print0 | tar --null -czf "$OUT_ABS/failed_run_logs/gmes_logs.tgz" -T - ) || true
++        }}
++        cd $GM_TMP
+ 
++        GM_EXIT=0
+         gmes_petap.pl \
+             --verbose \
+             --ES \
+@@ -64,13 +82,14 @@
+             --soft_mask auto \
+             --gc_donor {params.gc_donor} \
+             1> $LOG_FILE_ABS \
+-            2> $LOG_ABS
+-        GM_EXIT=$?
++            2>> $LOG_ABS || GM_EXIT=$?
++        echo "GeneMark-ES exit=$GM_EXIT; local files: $(find $GM_TMP | wc -l), $(du -sh $GM_TMP | cut -f1)" >> $LOG_ABS
+ 
+         if [ $GM_EXIT -ne 0 ] || [ ! -f genemark.gtf ]; then
+             echo "ERROR: GeneMark-ES failed (exit=$GM_EXIT), no genemark.gtf produced" >> $LOG_ABS
+             echo "--- last 30 lines of gmes.log ---" >> $LOG_ABS
+             tail -30 $LOG_FILE_ABS >> $LOG_ABS 2>/dev/null || true
++            save_gm_logs
+             exit 1
+         fi
+ 
+@@ -84,8 +103,10 @@
+             echo "       and whether --fungus should be set." >> $LOG_ABS
+             echo "--- last 30 lines of gmes.log ---" >> $LOG_ABS
+             tail -30 $LOG_FILE_ABS >> $LOG_ABS 2>/dev/null || true
++            save_gm_logs
+             exit 1
+         fi
++        cp genemark.gtf "$OUT_ABS/genemark.gtf"
+ 
+         # Record software versions
+         cd $WORKDIR
