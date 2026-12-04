@@ -41,19 +41,6 @@ def match_database(clean_database_name):
         print(f"Error: Database name {clean_database_name} not found in paths {database_paths}.")
         raise e
 
-def gather_inputs(species_name):
-    mmseqs_outputs = expand("mmseqs_output/{species_name}_{database_name}_best_hit.out",
-                            species_name=species_name, database_name=database_names)
-    other_outputs = [
-        f"hmmer_outputs/{species_name}.domtblout",
-        f"multiloc_outputs/{species_name}_ml2.txt",
-        f"sigtarp_outputs/{species_name}_summary.targetp2",
-        f"sigtarp_outputs/{species_name}.gff3",
-        f"iprscan_output/{species_name}.iprscan.tsv",
-        "databases/current/GenomesDatabase.v1.prot"
-    ]
-    return mmseqs_outputs + other_outputs
-
 rule all:
     input:
         f"functional_outputs/functional_annotation.tsv",
@@ -351,6 +338,45 @@ rule order_tsv:
         ' {input.gff} {input.tsv}           | sort -t $'	' -k1,1n -s | cut -f2- > {output}
         """
 
+# NCBI GeneIDs of the NCBI best hits, for the GeneID field of Dbxref (automatic,
+# needs internet on the node unless ncbi_gene2refseq is a local file).
+# gene2refseq is streamed (not stored) and filtered to the best-hit accessions;
+# an accession whose version is no longer in it takes the GeneID of another
+# version of the same RefSeq record, then the pair of an older IWGC functional
+# GFF3 (ncbi_geneid_previous_gffs). See scripts/geneid_map.py.
+GENEID = str(config.get("ncbi_geneid", True)).lower() in ("true", "1", "yes")
+G2R = config.get("ncbi_gene2refseq", "https://ftp.ncbi.nlm.nih.gov/gene/DATA/gene2refseq.gz")
+PREV_GFFS = config.get("ncbi_geneid_previous_gffs") or []
+
+rule ncbi_geneid:
+    input:
+        hits=f"mmseqs_output/{species_name}_ncbi_best_hit.out",
+        prev=PREV_GFFS
+    output:
+        f"mmseqs_output/{species_name}_ncbi_geneid.tsv"
+    params:
+        volume_name=volume_name,
+        g2r=G2R,
+        prev=("--previous-gff " + " ".join(PREV_GFFS)) if PREV_GFFS else ""
+    shell:
+        r"""
+        set -euo pipefail
+        mkdir -p {params.volume_name}/tmp
+        T=$(mktemp -d {params.volume_name}/tmp/geneid.XXXX)
+        cut -f2 {input.hits} | sed -E 's/\.[0-9]+$//' | sort -u > $T/bases.txt
+        # gene2refseq: column 2 = GeneID, column 6 = protein accession.version
+        case "{params.g2r}" in
+          http*|ftp*) wget -q -O - "{params.g2r}" ;;
+          *)          cat "{params.g2r}" ;;
+        esac | zcat -f \
+          | awk -F'\t' 'NR==FNR {{ w[$1]; next }} {{ b = $6; sub(/\.[0-9]+$/, "", b) }} (b in w) {{ print $6 "\t" $2 }}' $T/bases.txt - \
+          > $T/g2r.tsv
+        python3 {params.volume_name}/scripts/geneid_map.py --hits {input.hits} --gene2refseq $T/g2r.tsv \
+            {params.prev} > {output}.tmp
+        mv {output}.tmp {output}
+        rm -rf $T
+        """
+
 # Functional GFF3 in the IWGC release layout (same as SalTr_v01.0.gff):
 # Dbxref (NCBI hit:GeneID:bitscore), Ontology_term (GO) and Note (NCBI
 # description:(InterPro|IPR|name)) on the gene line; assembly order.
@@ -360,18 +386,19 @@ rule functional_gff:
     input:
         gff=f"inputs/{config['final_filtering_gff']}",
         tsv="functional_outputs/functional_annotation.tsv",
-        iprs=f"iprscan_output/{species_name}.iprscan.tsv"
+        iprs=f"iprscan_output/{species_name}.iprscan.tsv",
+        geneid=[f"mmseqs_output/{species_name}_ncbi_geneid.tsv"] if GENEID else []
     output:
         f"functional_outputs/{species_name}.functional.gff3"
     params:
         volume_name=volume_name,
         version=config.get("annotation_version", "v3"),
-        source=config.get("gff_source", "IWGC_v3"),
+        source=(f"--source {config['gff_source']}" if config.get("gff_source") else ""),
         tools=config.get("functional_tools", "InterProScan 5.77-108.0, MultiLoc2, MMseqs2"),
-        geneid=(f"--geneid-map {config['ncbi_geneid_map']}" if config.get("ncbi_geneid_map") else "")
+        geneid=(f"--geneid-map mmseqs_output/{species_name}_ncbi_geneid.tsv" if GENEID else "")
     shell:
         """
         python3 {params.volume_name}/scripts/iwgc_functional_gff.py --gff {input.gff} --tsv {input.tsv} \
             --iprscan {input.iprs} --species {species_name} --version {params.version} \
-            --source {params.source} --tools "{params.tools}" {params.geneid} > {output}
+            {params.source} --tools "{params.tools}" {params.geneid} > {output}
         """

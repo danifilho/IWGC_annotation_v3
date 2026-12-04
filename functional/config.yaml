@@ -45,10 +45,16 @@ multiloc_script: ml2_one_by_one.sh
 # ---------------------------------------------------------- functional GFF3
 # Release tag and column-2 source of the IWGC functional GFF3
 annotation_version: v3
-gff_source: IWGC_v3
+gff_source: ""        # "" = keep column 2 of the structural GFF3 (BRAKER4/BRAKER3/Helixer); e.g. IWGC_v3 = one label for all but Helixer lines
 # Written to the "##Tool" header line
 functional_tools: "InterProScan 5.77-108.0, MultiLoc2, MMseqs2"
-# Optional 2-column table (NCBI protein accession <TAB> GeneID) for the GeneID
-# field of Dbxref; build it with scripts/make_geneid_map.sh (NCBI gene2refseq). Without it, the LOC
-# number in the NCBI description is used when present, otherwise "NA".
-ncbi_geneid_map: ""
+# NCBI GeneIDs for the GeneID field of Dbxref (rule ncbi_geneid, automatic).
+# NCBI gene2refseq is streamed from ncbi_gene2refseq (URL: the node needs
+# internet; or a local gene2refseq.gz path) and filtered to the best hits. A hit
+# whose protein version is no longer in gene2refseq takes the GeneID of another
+# version of the same accession, then the GeneID of an older IWGC functional
+# GFF3 listed in ncbi_geneid_previous_gffs (e.g. the species' v1 release).
+# ncbi_geneid: false -> no lookup (GeneID = LOC number of the description, else NA).
+ncbi_geneid: true
+ncbi_gene2refseq: "https://ftp.ncbi.nlm.nih.gov/gene/DATA/gene2refseq.gz"
+ncbi_geneid_previous_gffs: []

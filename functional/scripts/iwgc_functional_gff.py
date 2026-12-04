@@ -10,19 +10,21 @@ Functional information goes on the GENE line:
        NCBI description of the best hit, then the best InterProScan match
        (an InterPro entry if any; otherwise a member-database signature)
   Genes without an NCBI hit: Note=Unknown Protein (Dbxref omitted).
-Child features keep only ID and Parent; every feature gets SOURCE in column 2,
-except features predicted by Helixer (column 2 "Helixer" in the structural GFF3:
-genes added from Helixer, and UTRs taken from Helixer), which keep "Helixer".
+Child features keep only ID and Parent. Column 2 is kept from the structural
+GFF3 (BRAKER4 / BRAKER3, or Helixer for genes added from Helixer and UTRs taken
+from Helixer). With --source, every line except the Helixer ones gets SOURCE
+instead (e.g. IWGC_v3, like IWGC_v1 in the v1 releases).
 Feature order is the order of the input GFF3 (assembly order).
 
 GeneID: the NCBI protein FASTA used by the pipeline has no GeneIDs. Give
---geneid-map (2 columns: protein accession <TAB> GeneID, e.g. made from NCBI
-gene2refseq) for real GeneIDs; without it the LOC number in the description is
-used when there is one (it is the GeneID), otherwise "NA".
+--geneid-map (protein accession <TAB> GeneID [<TAB> ...], written by the
+ncbi_geneid rule, scripts/geneid_map.py) for real GeneIDs; without it the LOC
+number in the description is used when there is one (it is the GeneID),
+otherwise "NA".
 
 Usage:
   iwgc_functional_gff.py --gff structural.gff3 --tsv functional_annotation.tsv \\
-      --iprscan SP.iprscan.tsv --species PhaMi --version v3 --source IWGC_v3 \\
+      --iprscan SP.iprscan.tsv --species PhaMi --version v3 [--source IWGC_v3] \\
       [--geneid-map protein2geneid.tsv] > SP.functional.gff3
 """
 import argparse, datetime, re, sys
@@ -123,7 +125,7 @@ def main():
     ap.add_argument('--iprscan', required=True)
     ap.add_argument('--species', required=True)
     ap.add_argument('--version', default='v3')
-    ap.add_argument('--source', default='IWGC_v3')
+    ap.add_argument('--source', default='')
     ap.add_argument('--tools', default='InterProScan, MultiLoc2, MMseqs2')
     ap.add_argument('--geneid-map')
     a = ap.parse_args()
@@ -155,7 +157,8 @@ def main():
             f = line.rstrip('\n').split('\t')
             if len(f) != 9:
                 continue
-            f[1] = 'Helixer' if f[1] == 'Helixer' else a.source
+            if a.source and f[1] != 'Helixer':
+                f[1] = a.source
             at = parse_attrs(f[8])
             if f[2] == 'gene':
                 n['gene'] += 1

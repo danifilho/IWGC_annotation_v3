@@ -170,7 +170,7 @@ sbatch run_functional.sb        # ~2 days (InterProScan is the bottleneck)
 grep -n "Error in rule" *.err
 ```
 
-Optional, needs internet: fill NCBI GeneIDs in the functional GFF3 with `scripts/make_geneid_map.sh` (see [Installation and setup](https://github.com/danifilho/IWGC_annotation_v3/wiki/Installation-and-Setup#ncbi-geneids-optional)).
+NCBI GeneIDs (Dbxref of the functional GFF3) are filled automatically by the `ncbi_geneid` rule: it streams NCBI `gene2refseq`, so the node needs internet (or set `ncbi_gene2refseq` to a local copy). List the species' older IWGC functional GFF3 in `ncbi_geneid_previous_gffs` to reuse its GeneIDs for proteins NCBI has since replaced; `ncbi_geneid: false` turns the lookup off.
 
 ## 6. Main outputs
 
