@@ -6,7 +6,7 @@
 ############################################################################
 
 # Absolute path of the functional working directory
-volume_name: /mnt/gs21/scratch/USER/IWGC_annotation_v3/functional
+volume_name: /path/to/project/functional    # setup.sh fills this in
 
 # Genome FASTA in inputs/ (used by gffread to extract proteins from the GFF)
 fasta_file: genome.fasta
@@ -38,6 +38,13 @@ mmseqs_databases:
 # GenomesDatabase.v1 contains 49,542 unnamed "AA...-RA" proteins (oat, added
 # from CoGe) that would otherwise be the best hit of ~60 % of grass genes.
 ncbi_prefer_named_hits: true
+
+# Threads per step. Snakemake runs independent steps in parallel and never
+# gives a step more threads than --cores (run.sh: CORES, default all cores).
+mmseqs_threads: 20          # each of the 3 MMseqs2 searches
+interproscan_threads: 30
+hmmer_threads: 4
+multiloc_jobs: 20           # parallel MultiLoc2 processes
 
 # MultiLoc2 wrapper script in scripts/ (do not change)
 multiloc_script: ml2_one_by_one.sh

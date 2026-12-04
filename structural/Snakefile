@@ -4,12 +4,12 @@
 # -> proteins/CDS -> BUSCO
 # Trimmed RNA-seq for BRAKER4 comes from preprocessing/pre_processing_IWGC.py trim.
 #
-# predictor: braker3  proteins (+ Iso-Seq), one braker.pl run on one node:
-#   snakemake --cores 64 --use-singularity --singularity-args "-B <volume_name>"
-#   (run_structural.sb)
+# predictor: braker3  proteins (+ Iso-Seq), one braker.pl run
 # predictor: braker4  proteins + trimmed Illumina RNA-seq (HISAT2 inside
-#   BRAKER4), + Iso-Seq reads for BRAKER4's dual mode. Every rule is a SLURM
-#   job and the BRAKER4 workflow submits its own jobs (run_structural_braker4.sb).
+#   BRAKER4), + Iso-Seq reads for BRAKER4's dual mode; BRAKER4 is its own
+#   Snakemake workflow, run with braker4_profile (local or SLURM).
+# Set up a project with setup.sh and run with run.sh (this machine, or SLURM
+# with executor: slurm): see the README.
 ############################################################################
 import os
 

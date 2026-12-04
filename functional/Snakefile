@@ -87,6 +87,7 @@ rule mmseqs2:
         # parallel; sharing /tmp made them race on mmseqs' "latest" symlink and
         # the ncbi search died with "Could not create symlink of /tmp/...".
         tmpdir="tmp/mmseqs_{database_name}"
+    threads: config.get("mmseqs_threads", 20)
     shell:
         """
         echo "Running mmseqs2 with input: {input.aa} and database: {input.database}"
@@ -105,7 +106,7 @@ rule mmseqs2:
           fi
         fi
         rm -rf {params.volume_name}/{params.tmpdir} && mkdir -p {params.volume_name}/{params.tmpdir}
-        singularity exec -B {params.volume_name}:/data {params.volume_name}/images/mmseqs2.sif /bin/bash -c "cd /data && mmseqs easy-search {input.aa} {input.database} {output.ofmt6} /data/{params.tmpdir} --threads 20 --format-mode 0 --start-sens 2 -s 7 --sens-steps 3"
+        singularity exec -B {params.volume_name}:/data {params.volume_name}/images/mmseqs2.sif /bin/bash -c "cd /data && mmseqs easy-search {input.aa} {input.database} {output.ofmt6} /data/{params.tmpdir} --threads {threads} --format-mode 0 --start-sens 2 -s 7 --sens-steps 3"
         rm -rf {params.volume_name}/{params.tmpdir}
         """
 
@@ -158,6 +159,7 @@ rule interproscan:
         iprscan_output="iprscan_output/{species_name}.iprscan.tsv"
     params:
         volume_name=config['volume_name']
+    threads: config.get("interproscan_threads", 30)
     shell:
         r"""
         set -euo pipefail
@@ -177,7 +179,7 @@ rule interproscan:
             echo "[iprscan] rodando $base ..."
             singularity exec -B $VOL/databases/interproscan-5.77-108.0/data:/opt/interproscan/data -B $VOL:/data $VOL/images/iprscan.sif \
               /opt/interproscan/interproscan.sh --formats TSV --goterms --pathways --iprlookup \
-              --input /data/iprscan_output/chunks/$base.aa --cpu 30 \
+              --input /data/iprscan_output/chunks/$base.aa --cpu {threads} \
               --output-file-base /data/iprscan_output/chunks/$base --tempdir /data/iprscan_output/temp
           else
             echo "[iprscan] $base ja feito, pulando"
@@ -197,13 +199,14 @@ rule prot_list:
         prot_list="multiloc_outputs/{species_name}_prot.list"
     params:
         volume_name=config['volume_name']
+    threads: config.get("multiloc_jobs", 20)    # = number of parts (scaled down to --cores)
     shell:
         """
         awk -F"\t" '$14 ~ /GO/ {{print $1,$14}}' {params.volume_name}/{input.iprscan_output} | sed 's/|/ /g' > {output.multigo}
         grep '^>' {params.volume_name}/{input.aa} | cut -b 2- | awk '{{print $1}}' > {output.prot_list}
         rm -rf splits && mkdir splits
         cd splits
-        split -n l/20 {params.volume_name}/{output.prot_list} #20 is the number of threads
+        split -n l/{threads} {params.volume_name}/{output.prot_list}   # one part per parallel MultiLoc2 job
         """
 
 rule multiloc:
@@ -216,11 +219,13 @@ rule multiloc:
         multiloc_output="multiloc_outputs/{species_name}_ml2.txt"
     params:
         volume_name=config['volume_name']
+    threads: config.get("multiloc_jobs", 20)
     shell:
         """
         cd splits
         declare -a pid_array
-        for x in x{{a..z}}{{a..z}}; do
+        parts=(x??)          # the parts written by prot_list (xaa, xab, ...)
+        for x in "${{parts[@]}}"; do
             mkdir -p $x"_dir";
             {params.volume_name}/{input.multiloc_script} $x {input.aa} {input.multigo} $x"_dir" {params.volume_name} & pid_array+=("$!");
         done
@@ -241,11 +246,12 @@ rule hmmer:
         hmmer_output="hmmer_outputs/{species_name}.domtblout"
     params:
         volume_name=config['volume_name']
+    threads: config.get("hmmer_threads", 4)
     singularity:
         "images/hmmer3.sif"
     shell:
         """
-        hmmscan --cpu 4 --domtblout {params.volume_name}/{output.hmmer_output} {params.volume_name}/databases/Pfam-A.hmm {params.volume_name}/{input.aa}
+        hmmscan --cpu {threads} --domtblout {params.volume_name}/{output.hmmer_output} {params.volume_name}/databases/Pfam-A.hmm {params.volume_name}/{input.aa}
         """
 
 rule sigtarp:

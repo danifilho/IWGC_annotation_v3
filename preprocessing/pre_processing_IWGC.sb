@@ -1,6 +1,5 @@
-#!/bin/bash --login
+#!/bin/bash
 #SBATCH --job-name=preprocessing
-#SBATCH --partition=general-long
 #SBATCH --time=1-00:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
@@ -14,7 +13,7 @@
 # trim uses JOBS x THREADS CPUs (keep it <= --cpus-per-task).
 set -euo pipefail
 cd "$SLURM_SUBMIT_DIR"
-source ~/miniforge3/etc/profile.d/conda.sh
+source "$(conda info --base)/etc/profile.d/conda.sh"   # conda must be on PATH
 conda activate iwgc
 
 SCRIPT=/path/to/IWGC_annotation_v3/preprocessing/pre_processing_IWGC.py

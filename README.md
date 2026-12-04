@@ -1,6 +1,6 @@
 # IWGC Genome Annotation Pipeline v3
 
-Structural and functional genome annotation for the **International Weed Genomics Consortium (IWGC)**, built with Snakemake and Singularity and developed on MSU ICER HPCC (SLURM).
+Structural and functional genome annotation for the **International Weed Genomics Consortium (IWGC)**, built with Snakemake and Singularity. It runs on any Linux machine or SLURM cluster (developed on MSU ICER HPCC).
 
 | Module | What it does | Main outputs |
 |---|---|---|
@@ -16,163 +16,63 @@ On *Phalaris minor* (4.9 Gb, allotetraploid), BRAKER3 reached the same BUSCO com
 
 ## 1. What you need
 
-- **Software:** Snakemake 9.13.7 and SingularityCE 4.1.2 (or Apptainer). SLURM is optional.
-  ```bash
-  conda create -n iwgc -c conda-forge -c bioconda snakemake=9.13.7 biopython pandas
-  ```
-- **Hardware** (4.9 Gb genome):
-  - structural: 1 node, 64 CPUs, 400 GB RAM;
-  - functional: 1 node, 64 CPUs, 250 GB RAM;
-  - plenty of scratch **file** quota, since GeneMark can create ~350 k temporary files.
-- **Pre-processing inputs** (BRAKER4 only): raw Illumina pairs.
-- **Structural inputs:**
-  - genome FASTA (simple headers, no spaces), plus optionally CDS of the species or a close relative for EDTA;
-  - proteins of a close relative **and** OrthoDB Viridiplantae;
-  - BRAKER3: PacBio Iso-Seq **reads** (FLNC `.bam`, or FASTA/FASTQ), not collapsed transcripts;
-  - BRAKER4: the **trimmed** Illumina pairs from pre-processing (optionally also Iso-Seq FLNC reads: dual mode), and a [BRAKER4](https://github.com/Gaius-Augustus/BRAKER4) clone with its Snakemake 8.18 environment and SLURM profile;
-  - a local BUSCO lineage.
-- **Functional databases:** the IWGC NCBI protein set (`GenomesDatabase.v1`), UniRef50 (MMseqs2), the herbicide-resistance KO set, Pfam-A and InterProScan data 5.77-108.0.
+- **Linux** with **conda** ([Miniforge](https://github.com/conda-forge/miniforge)), **Singularity or Apptainer**, git and wget/curl. A SLURM cluster is optional: everything also runs on one machine.
+- **Hardware** (examples): *A. palmeri* (384 Mb) on 64 CPUs / 250 GB RAM; *P. minor* (4.9 Gb) structural on 64 CPUs / 400 GB. A 15 Mb chromosome runs on 32 CPUs / 128 GB.
+- **Your inputs:** the genome FASTA (simple headers), proteins of a close relative, and the RNA-seq evidence: trimmed Illumina pairs (BRAKER4; trim them with `preprocessing/`) and/or PacBio Iso-Seq FLNC reads.
+- **The two IWGC functional databases** (NCBI protein set `GenomesDatabase.v1`, repaired, and the herbicide-resistance set). They are not public; lab members find them in `Weed_lab/software/IWGC_functional_databases/`. Everything else is public and downloaded by `setup.sh`.
 
-## 2. Get the code and the images
+## 2. Set up a project
 
 ```bash
 git clone https://github.com/danifilho/IWGC_annotation_v3.git
-mkdir -p $SCRATCH/MySp && cd $SCRATCH/MySp
-cp -r ~/IWGC_annotation_v3/structural structural
-cp -r ~/IWGC_annotation_v3/functional functional
+cd IWGC_annotation_v3
+./setup.sh --project /path/to/MySp_v3 --species MySp \
+    --genome genome.fasta --proteins close_relative_proteins.fa \
+    --rnaseq-dir /path/to/rnaseq/trimmed \
+    --isoseq sample.flnc.bam \
+    --helixer --utrs --busco-lineage eudicots_odb10 \
+    --iwgc-db /path/to/IWGC_functional_databases
 ```
 
-Container images go in each workdir's `images/` **with these file names**:
+`setup.sh` creates `MySp_v3/structural/` and `MySp_v3/functional/` and fills them:
+- the conda environment `iwgc` (`environment.yml`);
+- the container images; EDTA is built from `structural/containers/EDTA_1.9.6.def`, which needs `--fakeroot`;
+- OrthoDB Viridiplantae, the BUSCO lineage and the Helixer model;
+- UniRef50, Pfam-A and the InterProScan data (large downloads);
+- for BRAKER4, its workflow and environment;
+- both `config.yaml` files, set for this machine.
+
+It ends with a dry run of both modules and a list of anything still missing.
+
+- On a **SLURM cluster**, add `--executor slurm --slurm-account <acct> --slurm-partition <part>`, plus `--slurm-gpu-partition <gpu>` for Helixer on a GPU. Each step then becomes its own SLURM job.
+- `--cores N` limits a local run.
+- `--images-from DIR` and `--databases-from DIR` reuse images and databases you already have.
+- Without `--rnaseq-dir`, the predictor is BRAKER3: proteins plus optional Iso-Seq.
+
+All options: `./setup.sh --help`. All config keys: [Configuration](https://github.com/danifilho/IWGC_annotation_v3/wiki/Configuration). The manual setup, image list and database downloads are on [Installation and setup](https://github.com/danifilho/IWGC_annotation_v3/wiki/Installation-and-Setup).
+
+> Every file the containers read must be a **real file or a hard link inside the module folder**, or in a folder listed in `extra_binds`. `setup.sh` places the inputs this way.
+
+## 3. Run
 
 ```bash
-# preprocessing images (any directory, given with --images)
-mkdir -p images && cd images
-singularity pull fastqc.sif   docker://quay.io/biocontainers/fastqc:0.12.1--hdfd78af_0
-singularity pull fastp.sif    docker://quay.io/biocontainers/fastp:1.4.0--h43da1c4_0
-singularity pull multiqc.sif  docker://quay.io/biocontainers/multiqc:1.35--pyhdfd78af_2
-cd ..
-
-# structural/images
-cd structural && mkdir -p images && cd images
-singularity pull braker3_isoseq.sif docker://teambraker/braker3:isoseq      # BRAKER 3.0.8 (Iso-Seq variant)
-singularity pull braker3.sif        docker://teambraker/braker3:latest      # only for protein-only runs
-singularity pull minimap2.sif       docker://staphb/minimap2:2.26
-singularity pull samtools.sif       docker://staphb/samtools:1.19
-singularity pull busco.sif          docker://ezlabgva/busco:v5.8.2_cv1
-singularity pull busco_v6.1.0.sif   docker://ezlabgva/busco:v6.1.0_cv2      # *_odb12 lineages (busco_image)
-singularity pull bedtools.sif       docker://quay.io/biocontainers/bedtools:2.31.1--h13024bc_3
-cp /mnt/research/Weed_lab/projects/Run_EDTA/images/EDTA_1.9.6.sif EDTA.sif  # EDTA 1.9.6 + GNU grep/sed/gawk
-singularity pull -U gffread.sif     library://danifilho/functional_annotation_images/gffread:latest
-singularity pull helixer.sif        docker://gglyptodon/helixer-docker:helixer_v0.3.7_cuda_12.2.2-cudnn8_1  # only for helixer: true
-
-# functional/images
-cd ../../functional && mkdir -p images && cd images
-for i in agat gffread hmmer3 iprscan mmseqs2 samtools sigtarp; do
-  singularity pull -U $i.sif library://danifilho/functional_annotation_images/$i:latest
-done
-singularity pull -U multiloc2_v3.img library://danifilho/functional_annotation_images/multiloc2:latest
-```
-
-Verified tool versions and database downloads are listed in the [Installation and setup](https://github.com/danifilho/IWGC_annotation_v3/wiki/Installation-and-Setup) page.
-
-## 3. Prepare inputs
-
-```
-structural/inputs/    genome.fasta, protein FASTA files, Iso-Seq reads, optional CDS for EDTA
-structural/busco_downloads/lineages/<lineage>/
-functional/inputs/    genome.fasta + the structural GFF3 (after step 5)
-functional/databases/ current/ herb_res_prots/ mmseqs_db/ Pfam-A.hmm* interproscan-5.77-108.0/
-```
-
-> ⚠️ Every file the containers read must be a **real file or a hard link inside the workdir**. A symlink pointing outside it fails inside the container.
-
-> ⚠️ **Repair the NCBI database once** before the functional run. The original `GenomesDatabase.v1.prot` merges 49,542 proteins into one record ([why](https://github.com/danifilho/IWGC_annotation_v3/wiki/Troubleshooting#28-most-ncbi-best-hits-are-the-same-id-aa049522-ra)):
-> ```bash
-> python3 functional/scripts/fix_fasta_headers.py \
->   functional/databases/current/GenomesDatabase.v1.prot functional/databases/current/GenomesDatabase.v1.fixed.prot
-> ```
-
-## 4. Configure
-
-Edit `structural/config.yaml`. The keys you must set:
-
-```yaml
-volume_name: /abs/path/to/structural          # this workdir
-species_abbreviation: MySp                    # gene-ID prefix (MySpChr01g000010)
-fasta_file: genome.fasta                      # EDTA + bedtools soft-mask it
-edta_cds: ""                                  # optional CDS FASTA in inputs/ for EDTA --cds
-te_annotation_gff: ""                         # or an existing EDTA TEanno.gff3 to skip EDTA
-softmasked_genome: ""                         # or a soft-masked genome to skip all masking
-protein_files: [relative_proteins.fa, Viridiplantae.fa]
-isoseq_reads: sample.flnc.bam                 # "" = protein-only BRAKER
-braker_species: MySp_v3                       # new AUGUSTUS model name
-busco_lineage: busco_downloads/lineages/poales_odb10
-```
-
-For **BRAKER4 with Illumina RNA-seq** instead, also set:
-
-```yaml
-predictor: braker4
-isoseq_reads: ""                              # or sample.flnc.bam: Illumina + Iso-Seq = BRAKER4 dual mode
-rnaseq_dir: /path/to/rnaseq/trimmed           # from pre_processing_IWGC.py trim
-rnaseq_r1: "{lib}_R1.fq.gz"                   # {lib} = library name
-rnaseq_r2: "{lib}_R2.fq.gz"
-braker4_dir: /path/to/BRAKER4                 # clone of Gaius-Augustus/BRAKER4
-braker4_env: /path/to/braker4_env.sh          # puts its Snakemake 8.18 + SLURM plugin on PATH
-braker4_profile: /path/to/BRAKER4/profiles/<cluster>
-busco_image: images/busco_v6.1.0.sif          # *_odb12 lineages need BUSCO 6
-braker4_results: ""                           # or a finished BRAKER4 output/<SP>/results to reuse
-```
-
-Optional, with either predictor:
-
-```yaml
-helixer: true                                 # add Helixer genes where BRAKER has none (TSEBRA-filtered)
-helixer_model_dir: /path/to/Helixer/models    # fetch_helixer_models.py; GPU if the node has one, else CPU
-helixer_gpu: true                             # ask SLURM for a GPU (false: CPU only, ~2.3x slower)
-add_utrs: true                                # UTRs: BRAKER's (RNA-seq/Iso-Seq), else Helixer's on the same CDS
-```
-
-Edit `functional/config.yaml`:
-
-```yaml
-volume_name: /abs/path/to/functional
-fasta_file: genome.fasta
-final_filtering_gff: MySp.v3.gff3             # from the structural run
-species_name: MySp
-# the 'ncbi' entry must point to the REPAIRED FASTA (path and ncbidata)
-```
-
-All keys and their defaults: [Configuration](https://github.com/danifilho/IWGC_annotation_v3/wiki/Configuration).
-
-## 5. Run
-
-```bash
-# pre-processing (BRAKER4 only): edit the variables in the .sb first
-sbatch preprocessing/pre_processing_IWGC.sb   # trim RNA-seq -> rnaseq/trimmed/ = rnaseq_dir
-
-# structural
-cd structural
-snakemake -n                    # dry run
-sbatch run_structural.sb        # BRAKER3 ~11 h for 4.9 Gb, plus EDTA (~16 h for 384 Mb on 8 threads) unless te_annotation_gff/softmasked_genome is set
-grep "will be executed in" braker_outputs/braker.log   # must say: ETP mode (BRAKER3)
-# predictor: braker4 -> small orchestrator job; every rule and BRAKER4 submit their own SLURM jobs
-sbatch run_structural_braker4.sb  # A. palmeri (384 Mb, 21 libraries): BRAKER4 ~12 h
-
-# functional
-cp final_outputs/MySp.v3.gff3 ../functional/inputs/
-ln inputs/genome.fasta ../functional/inputs/
+cd /path/to/MySp_v3/structural
+./run.sh -n                     # dry run
+./run.sh                        # this machine;  on SLURM: ./submit_slurm.sh
 cd ../functional
-snakemake -n
-sbatch run_functional.sb        # ~2 days (InterProScan is the bottleneck)
-
-# after each run: --keep-going does not stop on errors, so check
-grep -n "Error in rule" *.err
+./run.sh                        # takes structural/final_outputs/MySp.v3.gff3 by itself
 ```
 
-NCBI GeneIDs (Dbxref of the functional GFF3) are filled automatically by the `ncbi_geneid` rule: it streams NCBI `gene2refseq`, so the node needs internet (or set `ncbi_gene2refseq` to a local copy). List the species' older IWGC functional GFF3 in `ncbi_geneid_previous_gffs` to reuse its GeneIDs for proteins NCBI has since replaced; `ncbi_geneid: false` turns the lookup off.
+- **Timing on 64 CPUs:**
+  - structural: EDTA ~16 h for 384 Mb (skip it with `--softmasked-genome`), then BRAKER4 ~12 h for *A. palmeri*;
+  - functional: about a day, with InterProScan as the bottleneck.
+- **Re-running:** `run.sh` resumes where it stopped.
+- **Checking errors:** `--keep-going` does not stop on errors, so check with `grep -n "Error in rule" *.err .snakemake/log/*.log`.
+- **Pre-processing** (BRAKER4 only, raw Illumina reads): `preprocessing/pre_processing_IWGC.py trim`. See `preprocessing/pre_processing_IWGC.sb`.
 
-## 6. Main outputs
+NCBI GeneIDs (the `Dbxref` of the functional GFF3) are filled by the `ncbi_geneid` rule, which streams NCBI `gene2refseq`. The node therefore needs internet, or set `ncbi_gene2refseq` to a local copy. `ncbi_geneid_previous_gffs` reuses the GeneIDs of the species' older IWGC release.
+
+## 4. Main outputs
 
 | File | Content |
 |---|---|
@@ -184,12 +84,15 @@ NCBI GeneIDs (Dbxref of the functional GFF3) are filled automatically by the `nc
 
 Every output: [Running and outputs](https://github.com/danifilho/IWGC_annotation_v3/wiki/Running-and-Outputs). Example results for *P. minor*: [`results/PhaMi/`](results/PhaMi/).
 
-## 7. Repository layout
+## 5. Repository layout
 
 ```
+setup.sh         prepares a project (environment, images, databases, configs)
+environment.yml  conda environment (Snakemake + helpers)
+common/          run.sh (copied into each module), configure.py (config editing)
 preprocessing/   pre_processing_IWGC.py (RNA-seq trimming), pre_processing_IWGC.sb
-structural/   Snakefile, config.yaml, run_structural.sb, run_structural_braker4.sb, profiles/slurm/, scripts/
-functional/   Snakefile, config.yaml, run_functional.sb, scripts/
+structural/      Snakefile, config.yaml, scripts/, containers/ (EDTA recipe), patches/
+functional/      Snakefile, config.yaml, scripts/
 results/PhaMi/   example outputs (GFF3, TSV, BUSCO, comparisons)
 ```
 

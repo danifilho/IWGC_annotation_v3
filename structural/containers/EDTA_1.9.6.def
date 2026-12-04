@@ -1,0 +1,56 @@
+# EDTA 1.9.6 image used by the structural pipeline (images/EDTA.sif).
+# The plain biocontainers image has busybox grep, which makes EDTA fail; this
+# recipe adds GNU grep/sed/gawk/findutils. Build (setup.sh does it):
+#   singularity build --fakeroot EDTA.sif EDTA_1.9.6.def
+Bootstrap: docker
+From: condaforge/miniforge3:24.3.0-0
+Stage: build
+
+%post
+    set -eux
+    conda create -y -p /opt/gnu-tools --override-channels -c conda-forge \
+        grep sed gawk findutils
+    conda clean -afy
+    [ -e /opt/gnu-tools/bin/awk ] || ln -s gawk /opt/gnu-tools/bin/awk
+    /opt/gnu-tools/bin/grep --version | head -1
+    echo abc | /opt/gnu-tools/bin/grep -oP 'a(?=b)'
+
+# ---------- stage 2: the biocontainers EDTA image, plus the overlay ----------
+Bootstrap: docker
+From: quay.io/biocontainers/edta:1.9.6--hdfd78af_2
+Stage: final
+
+%files from build
+    /opt/gnu-tools /opt/gnu-tools
+
+%environment
+    export PATH=/opt/gnu-tools/bin:$PATH
+
+%labels
+    Software EDTA
+    Version 1.9.6
+    Base quay.io/biocontainers/edta:1.9.6--hdfd78af_2
+    Overlay GNU grep, sed, gawk, findutils (conda-forge) in /opt/gnu-tools
+
+%test
+    set -e
+    echo "== grep must be GNU and support -P =="
+    case "$(command -v grep)" in
+        /opt/gnu-tools/*) ;;
+        *) echo "ERROR: grep resolves to $(command -v grep)"; exit 1;;
+    esac
+    grep --version | head -1
+    grep --version | head -1 | grep -q "GNU grep"
+    echo abc | grep -oP 'a(?=b)' | grep -q '^a$'
+
+    echo "== other GNU tools =="
+    sed --version | head -1
+    awk --version | head -1
+    find --version | head -1
+
+    echo "== EDTA and key dependencies present =="
+    for t in EDTA.pl RepeatMasker TEsorter LTR_retriever gt ltr_finder \
+             mdust cd-hit-est blastn hmmscan perl python; do
+        command -v "$t" >/dev/null || { echo "MISSING: $t"; exit 1; }
+        echo "ok: $t"
+    done

@@ -1,0 +1,16 @@
+# Conda environment of the IWGC annotation pipeline v3 (host side: Snakemake and
+# the small Python helpers; every bioinformatics tool runs in a container).
+#   conda env create -f environment.yml        (setup.sh does this)
+name: iwgc
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.13
+  - snakemake=9.13.7
+  - snakemake-executor-plugin-slurm=2.8.0
+  - biopython=1.86
+  - pandas=2.3.3
+  - pyyaml
+  - wget
+  - git

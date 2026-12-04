@@ -8,19 +8,19 @@
 
 # Absolute path of the working directory (contains Snakefile, config.yaml,
 # inputs/, images/, scripts/). It is bind-mounted into every container.
-volume_name: /mnt/gs21/scratch/USER/IWGC_annotation_v3/structural
+volume_name: /path/to/project/structural    # setup.sh fills this in
 
 # Species code: prefix of every gene ID (PhaMiChr01Cg000010) and of output files
 species_abbreviation: PhaMi
 
 # Gene predictor:
-#   braker3  proteins (+ Iso-Seq reads), one braker.pl run (run_structural.sb)
-#   braker4  proteins + trimmed Illumina RNA-seq, BRAKER4 Snakemake workflow on SLURM
-#            (run_structural_braker4.sb); see the BRAKER4 section below
+#   braker3  proteins (+ Iso-Seq reads), one braker.pl run
+#   braker4  proteins + trimmed Illumina RNA-seq, BRAKER4 Snakemake workflow
+#            (on this machine or SLURM, braker4_profile); see the BRAKER4 section below
 predictor: braker3
 
 # Extra host directories bound into every container, e.g. where symlinks in
-# inputs/ point to. Also passed by run_structural_braker4.sb.
+# inputs/ point to. Also passed by run.sh and the BRAKER4 profile.
 extra_binds: []
 
 # ---------------------------------------------------------------- genome

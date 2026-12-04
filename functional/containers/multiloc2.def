@@ -1,0 +1,32 @@
+# MultiLoc2 image used by the functional pipeline (images/multiloc2_v3.img).
+# Same tools as the image of the IWGC runs (Python 2.7.18, LIBSVM 3.24, BLAST+
+# 2.9.0, NDHall/MultiLoc2-1 branch noweb_nointerpro), installed without apt so
+# that it builds as a normal user (setup.sh does it):
+#   singularity build --fakeroot [--ignore-fakeroot-command] multiloc2_v3.img multiloc2.def
+Bootstrap: docker
+From: python:2.7.18-buster
+
+%post
+    set -eu
+    cd /opt
+    # LIBSVM 3.24: svm-predict
+    wget -q https://github.com/cjlin1/libsvm/archive/refs/tags/v324.tar.gz
+    tar -xzf v324.tar.gz && rm v324.tar.gz
+    make -C libsvm-324 svm-predict svm-train svm-scale
+    cp libsvm-324/svm-predict libsvm-324/svm-train libsvm-324/svm-scale /usr/local/bin/
+    # BLAST+ 2.9.0: blastp, makeblastdb
+    wget -q https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.9.0/ncbi-blast-2.9.0+-x64-linux.tar.gz
+    tar -xzf ncbi-blast-2.9.0+-x64-linux.tar.gz && rm ncbi-blast-2.9.0+-x64-linux.tar.gz
+    cp ncbi-blast-2.9.0+/bin/* /usr/local/bin/ && rm -rf ncbi-blast-2.9.0+
+    # MultiLoc2
+    git clone https://github.com/NDHall/MultiLoc2-1.git --branch noweb_nointerpro
+    cd MultiLoc2-1 && git checkout 9e0385562f34a82b7e0f3e15236ec7af32c8d81d
+    cd MultiLoc2 && python2 configureML2.py
+    for x in /opt/MultiLoc2-1/MultiLoc2/data/NCBI/genomes/*/*.faa /opt/MultiLoc2-1/MultiLoc2/data/NCBI/genomes/*/*/*.faa; do
+        makeblastdb -in ${x} -dbtype prot
+    done
+    chmod -R ugo+wrx /opt/MultiLoc2-1/MultiLoc2/data/
+
+%test
+    command -v svm-predict && command -v blastp && command -v python2
+    test -f /opt/MultiLoc2-1/MultiLoc2/src/multiloc2_prediction.py

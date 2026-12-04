@@ -1,0 +1,24 @@
+# SignalP 5.0b + TargetP 2.0 image used by the functional pipeline (images/sigtarp.sif).
+# SignalP and TargetP are licensed by DTU and cannot be redistributed: download
+# signalp-5.0b.Linux.tar.gz and targetp-2.0.Linux.tar.gz yourself
+# (https://services.healthtech.dtu.dk/), unpack both into external/ next to this
+# file (external/signalp-5.0b/, external/targetp-2.0/), then build
+# (setup.sh --signalp-targetp DIR does it):
+#   singularity build --fakeroot sigtarp.sif sigtarp.def
+Bootstrap: docker
+From: biocorecrg/debian-perlbrew:buster
+
+%files
+    external/signalp-5.0b /external/
+    external/targetp-2.0 /external/
+
+%post
+    ln -s /external/signalp-5.0b/bin/signalp /usr/local/bin/signalp
+    ln -s /external/targetp-2.0/bin/targetp /usr/local/bin/targetp
+    chmod a+rx /usr/local/bin/*
+
+%test
+    # -version prints the version but exits with 1
+    signalp -version || true
+    targetp -version || true
+    command -v signalp && command -v targetp
