@@ -18,7 +18,9 @@ source ~/miniforge3/etc/profile.d/conda.sh
 conda activate iwgc
 export PATH="$HOME/miniforge3/bin:$PATH"
 export TMPDIR=$WD/tmp APPTAINER_CACHEDIR=$WD/tmp SINGULARITY_CACHEDIR=$WD/tmp
-mkdir -p "$TMPDIR"
+# Snakemake source cache too ($HOME may be over quota)
+export XDG_CACHE_HOME=$WD/tmp/cache
+mkdir -p "$TMPDIR" "$XDG_CACHE_HOME"
 
 echo "Host: $(hostname)  Start: $(date)  snakemake: $(snakemake --version)"
 snakemake --unlock || true
