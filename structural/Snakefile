@@ -31,6 +31,13 @@ HELIXER_GFF = config.get("helixer_gff", "") or ""
 HELIXER_GPU = str(config.get("helixer_gpu", True)).lower() in ("true", "1", "yes")
 # UTRs from BRAKER's transcripts (then Helixer's) added to the final GFF3
 ADD_UTRS = str(config.get("add_utrs", False)).lower() in ("true", "1", "yes")
+# ncRNA genes (BRAKER4 run_ncrna tools) in a second GFF3; the standard GFF3 is unchanged
+NCRNA = str(config.get("ncrna", False)).lower() in ("true", "1", "yes")
+NCRNA_LNC = NCRNA and str(config.get("ncrna_lncrna", False)).lower() in ("true", "1", "yes")
+NCRNA_TX = config.get("ncrna_transcripts", "") or ""
+RFAM = (config.get("rfam_dir", "rfam") or "rfam").rstrip("/")
+if NCRNA_LNC and not NCRNA_TX and not USE_ISO:
+    raise ValueError("ncrna_lncrna needs ncrna_transcripts (a transcript GTF) or isoseq_reads")
 
 if PREDICTOR not in ("braker3", "braker4"):
     raise ValueError(f"predictor must be braker3 or braker4, not {PREDICTOR!r}")
@@ -85,7 +92,8 @@ rule all:
         f"final_outputs/{SP}.v3.stats.txt",
         f"final_outputs/{SP}.v3.excluded_internal_stop.txt",
         f"busco_outputs/{SP}.v3.busco_summary.txt",
-        [f"final_outputs/{SP}.v3.utr_summary.tsv"] if ADD_UTRS else []
+        [f"final_outputs/{SP}.v3.utr_summary.tsv"] if ADD_UTRS else [],
+        [f"final_outputs/{SP}.v3.with_ncRNA.gff3", f"final_outputs/{SP}.v3.ncRNA_summary.tsv"] if NCRNA else []
 
 
 # ------------------------------------------------------------------ masking
@@ -525,3 +533,223 @@ rule busco:
         # BUSCO leaves ~10k small files; keep the summary + an archive
         tar -czf busco_{SP}.tar.gz busco_{SP} && rm -rf busco_{SP} busco_input.fa
         """
+
+
+# ------------------------------------------------------------------ ncRNA (optional)
+# ncrna: true. The tools and settings of BRAKER4's run_ncrna: tRNAscan-SE (tRNA),
+# pybarrnap (rRNA), Infernal cmscan against Rfam (snRNA, snoRNA, miRNA, ...) and,
+# with ncrna_lncrna, FEELnc (lncRNA). They run here, on any predictor, and
+# add_ncrna.py adds their genes to a copy of the final GFF3 (<SP>.v3.with_ncRNA.gff3);
+# <SP>.v3.gff3 and the protein-coding IDs are unchanged.
+if NCRNA:
+    rule ncrna_trnascan:
+        input:
+            MASKED
+        output:
+            gff="ncrna_outputs/tRNAscan.gff3",
+            txt="ncrna_outputs/tRNAscan.txt"
+        threads: config.get("ncrna_threads", 16)
+        log:
+            "logs/ncrna_trnascan.log"
+        singularity:
+            "images/trnascan-se.sif"
+        shell:
+            """
+            mkdir -p {V}/ncrna_outputs
+            LC_ALL=C tRNAscan-SE -E --thread {threads} -q --forceow \\
+                -o {V}/{output.txt} --gff {V}/{output.gff} {V}/{input} > {V}/{log} 2>&1
+            """
+
+    rule ncrna_barrnap:
+        input:
+            MASKED
+        output:
+            "ncrna_outputs/barrnap.gff3"
+        threads: config.get("ncrna_threads", 16)
+        log:
+            "logs/ncrna_barrnap.log"
+        singularity:
+            "images/pybarrnap.sif"
+        shell:
+            """
+            mkdir -p {V}/ncrna_outputs
+            pybarrnap --kingdom euk --threads {threads} {V}/{input} > {V}/{output} 2> {V}/{log}
+            """
+
+    # cmscan on a whole genome in one job is slow and its memory grows with
+    # threads (32 threads on 33 Mb chromosomes went past 32 GB), so the genome is
+    # split into ncrna_cmscan_chunks files of about equal size, scanned in
+    # parallel. With --cut_ga the hits do not depend on the split; -Z (total
+    # size in Mb, both strands) keeps the E-values equal to a whole-genome run.
+    CMSCAN_CHUNKS = int(config.get("ncrna_cmscan_chunks", 10))
+
+    rule ncrna_cmpress:
+        input:
+            f"{RFAM}/Rfam.cm"
+        output:
+            touch("ncrna_outputs/cmscan/rfam_pressed.ok")
+        params:
+            cm=lambda wc, input: input[0] if input[0].startswith("/") else f"{V}/{input[0]}"
+        log:
+            "logs/ncrna_cmpress.log"
+        singularity:
+            "images/infernal.sif"
+        shell:
+            """
+            # setup.sh indexes Rfam.cm; index it here if it was not
+            [ -s {params.cm}.i1m ] || cmpress -F {params.cm} > {V}/{log} 2>&1
+            """
+
+    localrules: ncrna_split
+    rule ncrna_split:
+        input:
+            MASKED
+        output:
+            chunks=temp(expand("ncrna_outputs/cmscan/chunk{i}.fa", i=range(CMSCAN_CHUNKS))),
+            z="ncrna_outputs/cmscan/Z.txt"
+        run:
+            seqs, name, buf = [], None, []
+            with open(input[0]) as fh:
+                for line in fh:
+                    if line.startswith(">"):
+                        if name is not None:
+                            seqs.append((name, "".join(buf)))
+                        name, buf = line, []
+                    else:
+                        buf.append(line)
+            if name is not None:
+                seqs.append((name, "".join(buf)))
+            size = lambda seq: len(seq) - seq.count("\n")
+            seqs.sort(key=lambda x: -size(x[1]))
+            bins = [[0, []] for _ in range(CMSCAN_CHUNKS)]
+            for rec in seqs:                       # largest first, into the emptiest file
+                b = min(bins, key=lambda x: x[0])
+                b[0] += size(rec[1])
+                b[1].append(rec)
+            for (_, recs), out in zip(bins, output.chunks):
+                with open(out, "w") as fo:
+                    for h, seq in recs:
+                        fo.write(h + seq)
+            with open(output.z, "w") as fo:
+                fo.write(f"{2 * sum(b[0] for b in bins) / 1e6:.6f}\n")
+
+    rule ncrna_cmscan:
+        # Rfam gathering thresholds (--cut_ga), clan competition (--clanin with
+        # --fmt 2: overlapping hits of one clan are marked, the best is kept)
+        input:
+            chunk="ncrna_outputs/cmscan/chunk{i}.fa",
+            z="ncrna_outputs/cmscan/Z.txt",
+            pressed="ncrna_outputs/cmscan/rfam_pressed.ok",
+            cm=f"{RFAM}/Rfam.cm",
+            clanin=f"{RFAM}/Rfam.clanin"
+        output:
+            temp("ncrna_outputs/cmscan/chunk{i}.tblout")
+        threads: config.get("ncrna_cmscan_threads", 8)
+        params:
+            cm=lambda wc, input: input.cm if input.cm.startswith("/") else f"{V}/{input.cm}",
+            clanin=lambda wc, input: input.clanin if input.clanin.startswith("/") else f"{V}/{input.clanin}"
+        log:
+            "logs/ncrna_cmscan.chunk{i}.log"
+        singularity:
+            "images/infernal.sif"
+        shell:
+            """
+            cmscan --cut_ga --rfam --nohmmonly --clanin {params.clanin} --fmt 2 --cpu {threads} \\
+                -Z $(cat {V}/{input.z}) --tblout {V}/{output} {params.cm} {V}/{input.chunk} \\
+                > /dev/null 2> {V}/{log}
+            """
+
+    localrules: ncrna_cmscan_cat
+    rule ncrna_cmscan_cat:
+        input:
+            expand("ncrna_outputs/cmscan/chunk{i}.tblout", i=range(CMSCAN_CHUNKS))
+        output:
+            "ncrna_outputs/infernal.tblout"
+        shell:
+            "cat {input} > {output}"
+
+    if NCRNA_LNC:
+        if NCRNA_TX:
+            localrules: ncrna_transcripts
+            rule ncrna_transcripts:
+                # transcript assembly made elsewhere (GTF, e.g. BRAKER4's StringTie
+                # transcripts_merged.gff with no_cleanup = 1), in inputs/
+                input:
+                    f"inputs/{NCRNA_TX}"
+                output:
+                    "ncrna_outputs/transcripts.gtf"
+                shell:
+                    "cp {V}/{input} {V}/{output}"
+        else:
+            rule ncrna_transcripts:
+                # StringTie long-read assembly of the Iso-Seq alignment
+                input:
+                    rules.minimap2.output.bam
+                output:
+                    "ncrna_outputs/transcripts.gtf"
+                threads: 8
+                singularity:
+                    "images/stringtie.sif"
+                shell:
+                    "stringtie -L -p {threads} -o {V}/{output} {V}/{input}"
+
+        rule ncrna_feelnc:
+            # BRAKER4's FEELnc steps: filter (>= 200 nt, no overlap with coding exons
+            # on the same strand), coding potential (shuffle mode), classifier;
+            # the reference mRNAs are the genes of the final GFF3 (Helixer + UTRs included)
+            input:
+                tx="ncrna_outputs/transcripts.gtf",
+                gff=FINAL_GFF,
+                genome=MASKED   # FEELnc (Bio::DB::Fasta) writes an index next to it
+            output:
+                gtf="ncrna_outputs/lncRNA.gtf",
+                classes="ncrna_outputs/feelnc_classifier.txt"
+            threads: config.get("ncrna_threads", 16)
+            log:
+                "logs/ncrna_feelnc.log"
+            shell:
+                """
+                W={V}/ncrna_outputs/feelnc
+                rm -rf $W && mkdir -p $W
+                singularity exec {BINDS} {V}/images/gffread.sif gffread {V}/{input.gff} -T -o $W/mrna.gtf
+                cd $W
+                singularity exec {BINDS} --env FEELNCPATH=/usr/local {V}/images/feelnc.sif bash -c "
+                  FEELnc_filter.pl -i {V}/{input.tx} -a mrna.gtf --monoex=-1 --size=200 -p {threads} > candidates.gtf &&
+                  FEELnc_codpot.pl -i candidates.gtf -a mrna.gtf -g {V}/{input.genome} --mode=shuffle --outdir=codpot -p {threads}
+                " > {V}/{log} 2>&1
+                LNC=$(find codpot -name "*lncRNA.gtf" | head -1)
+                [ -n "$LNC" ] || {{ echo "FEELnc_codpot wrote no lncRNA GTF"; exit 1; }}
+                singularity exec {BINDS} {V}/images/feelnc.sif FEELnc_classifier.pl -i $LNC -a mrna.gtf \\
+                    > {V}/{output.classes} 2>> {V}/{log}
+                cp $LNC {V}/{output.gtf}
+                cd {V} && rm -rf $W
+                """
+
+    rule ncrna_merge:
+        input:
+            gff=FINAL_GFF,
+            fai=rules.faidx_masked.output,
+            trna=rules.ncrna_trnascan.output.gff,
+            rrna=rules.ncrna_barrnap.output,
+            tblout=rules.ncrna_cmscan_cat.output,
+            family=f"{RFAM}/family.txt",
+            lnc=rules.ncrna_feelnc.output.gtf if NCRNA_LNC else []
+        output:
+            gff=f"final_outputs/{SP}.v3.with_ncRNA.gff3",
+            summary=f"final_outputs/{SP}.v3.ncRNA_summary.tsv"
+        params:
+            family=lambda wc, input: input.family if input.family.startswith("/") else f"{V}/{input.family}",
+            lnc=lambda wc, input: f"--lncrna {V}/{input.lnc}" if NCRNA_LNC else "",
+            overlap=config.get("ncrna_max_coding_overlap", 0.5)
+        log:
+            "logs/ncrna_merge.log"
+        singularity:
+            BRAKER_SIF
+        shell:
+            """
+            python3 {V}/scripts/add_ncrna.py --gff {V}/{input.gff} --fai {V}/{input.fai} --species {SP} \\
+                --trnascan {V}/{input.trna} --barrnap {V}/{input.rrna} --tblout {V}/{input.tblout} \\
+                --rfam-family {params.family} {params.lnc} --max-coding-overlap {params.overlap} \\
+                --summary {V}/{output.summary} > {V}/{output.gff} 2> {V}/{log}
+            cat {V}/{log}
+            """

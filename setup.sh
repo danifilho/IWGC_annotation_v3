@@ -33,6 +33,9 @@ usage() { sed -n '/^# OPTIONS/,/^# END/p' "$0" | sed 's/^# \{0,1\}//; /^OPTIONS$
 #   --predictor braker3|braker4   default: braker4 with --rnaseq-dir, else braker3
 #   --helixer                add Helixer genes at loci BRAKER missed
 #   --utrs                   add 5'/3' UTRs (BRAKER4 transcripts, then Helixer)
+#   --ncrna                  also write <SP>.v3.with_ncRNA.gff3: + tRNA, rRNA, Rfam ncRNA genes
+#                            (BRAKER4 run_ncrna tools; downloads Rfam, ~400 MB)
+#   --lncrna                 with --ncrna: + FEELnc lncRNAs (transcripts: StringTie on --isoseq)
 #   --busco-lineage NAME     BUSCO lineage (default: embryophyta_odb10; *_odb12 uses BUSCO 6)
 #   --orthodb-version 11|12  OrthoDB Viridiplantae release to download (default: 12)
 #  Functional databases
@@ -56,7 +59,7 @@ usage() { sed -n '/^# OPTIONS/,/^# END/p' "$0" | sed 's/^# \{0,1\}//; /^OPTIONS$
 
 # ------------------------------------------------------------------ options
 PROJECT=""; SP=""; GENOME=""; PROTEINS=(); RNASEQ=""; R1="{lib}_R1.fq.gz"; R2="{lib}_R2.fq.gz"
-ISOSEQ=""; SOFTMASKED=""; PREDICTOR=""; HELIXER=false; UTRS=false; LINEAGE="embryophyta_odb10"
+ISOSEQ=""; SOFTMASKED=""; PREDICTOR=""; HELIXER=false; UTRS=false; NCRNA=false; LNCRNA=false; LINEAGE="embryophyta_odb10"
 ODB=12; IWGC_DB=""; DB_FROM=""; EXECUTOR=local; CORES=""; ACCOUNT=""; PARTITION=""; GPU_PARTITION=""
 ENV_NAME=iwgc; IMAGES_FROM=""; SIGTARP=""; SKIP_DL=false; MODULES="structural,functional"
 while [ $# -gt 0 ]; do
@@ -73,6 +76,8 @@ while [ $# -gt 0 ]; do
     --predictor) PREDICTOR=$2; shift 2 ;;
     --helixer) HELIXER=true; shift ;;
     --utrs) UTRS=true; shift ;;
+    --ncrna) NCRNA=true; shift ;;
+    --lncrna) NCRNA=true; LNCRNA=true; shift ;;
     --busco-lineage) LINEAGE=$2; shift 2 ;;
     --orthodb-version) ODB=$2; shift 2 ;;
     --iwgc-db) IWGC_DB=$2; shift 2 ;;
@@ -203,6 +208,12 @@ set-resources:
     mem_mb: 64000
   edta:
     mem_mb: 46000
+  minimap2:
+    mem_mb: 64000
+  ncrna_cmscan:
+    mem_mb: 48000
+  ncrna_feelnc:
+    mem_mb: 64000
   mmseqs2:
     mem_mb: 64000
   interproscan:
@@ -224,7 +235,8 @@ if $DO_S; then
   BINDS=()
   SET=(volume_name="$S" species_abbreviation="$SP" braker_species="${SP}_v3" predictor="$PREDICTOR"
        edta_threads="$(min 8 "$CORES")" minimap2_threads="$(min 32 "$CORES")" braker_threads="$(min 48 "$CORES")"
-       busco_threads="$(min 16 "$CORES")" helixer="$HELIXER" add_utrs="$UTRS")
+       busco_threads="$(min 16 "$CORES")" helixer="$HELIXER" add_utrs="$UTRS"
+       ncrna="$NCRNA" ncrna_lncrna="$LNCRNA" ncrna_threads="$(min 16 "$CORES")")
 
   # inputs
   if [ -n "$GENOME" ]; then place "$GENOME" "$S/inputs"; SET+=(fasta_file="$(basename "$GENOME")"); fi
@@ -277,6 +289,32 @@ if $DO_S; then
     if [ "$EXECUTOR" = slurm ] && [ -n "$GPU_PARTITION" ]; then SET+=(helixer_gpu=true helixer_partition="$GPU_PARTITION")
     else SET+=(helixer_gpu=false); fi
     SET+=(helixer_threads="$(min 8 "$CORES")")
+  fi
+
+  # ncRNA: BRAKER4 run_ncrna images + Rfam (Rfam.cm indexed with cmpress)
+  if $NCRNA; then
+    pull "$S" trnascan-se.sif docker://quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0
+    pull "$S" pybarrnap.sif docker://quay.io/biocontainers/pybarrnap:0.5.1--pyhdfd78af_0
+    pull "$S" infernal.sif docker://quay.io/biocontainers/infernal:1.1.5--pl5321h031d066_2
+    if $LNCRNA; then
+      pull "$S" feelnc.sif docker://quay.io/biocontainers/feelnc:0.2--pl526_0
+      pull "$S" stringtie.sif docker://quay.io/biocontainers/stringtie:3.0.3--h29c0135_0
+      [ -n "$ISOSEQ" ] || warn "--lncrna without --isoseq: set ncrna_transcripts (a transcript GTF in inputs/) in config.yaml"
+    fi
+    RF=$S/rfam
+    if [ ! -s "$RF/Rfam.cm.i1m" ]; then
+      if $SKIP_DL; then warn "Rfam missing: $RF (Rfam.cm, Rfam.clanin, family.txt from https://ftp.ebi.ac.uk/pub/databases/Rfam/CURRENT/)"
+      else
+        mkdir -p "$RF"; U=https://ftp.ebi.ac.uk/pub/databases/Rfam/CURRENT
+        echo "downloading Rfam"
+        [ -s "$RF/Rfam.cm" ] || { fetch "$U/Rfam.cm.gz" "$RF/Rfam.cm.gz" && gunzip -f "$RF/Rfam.cm.gz"; }
+        [ -s "$RF/Rfam.clanin" ] || fetch "$U/Rfam.clanin" "$RF/Rfam.clanin"
+        [ -s "$RF/family.txt" ] || { fetch "$U/database_files/family.txt.gz" "$RF/family.txt.gz" && gunzip -f "$RF/family.txt.gz"; }
+        [ -e "$S/images/infernal.sif" ] && $SING exec -B "$S" "$S/images/infernal.sif" cmpress -F "$RF/Rfam.cm" >/dev/null \
+          || warn "could not index Rfam.cm (cmpress); the ncrna_cmscan step will do it"
+      fi
+    fi
+    SET+=(rfam_dir="rfam")
   fi
 
   # BUSCO lineage files

@@ -134,6 +134,26 @@ helixer_intron_support: 0.5
 # BRAKER3 writes braker_utr.gtf only with --addUTR=on: without it only Helixer UTRs.
 add_utrs: false
 
+# ---------------------------------------------------------------- ncRNA (optional)
+# ncrna: true also writes final_outputs/<SP>.v3.with_ncRNA.gff3: the final GFF3
+# (unchanged, still written as <SP>.v3.gff3) plus ncRNA genes, with the tools and
+# settings of BRAKER4's run_ncrna: tRNAscan-SE -E (tRNA), pybarrnap (rRNA) and
+# Infernal cmscan against Rfam (snRNA, snoRNA, miRNA precursors, ...). As in
+# BRAKER4, ncRNAs with > ncrna_max_coding_overlap of their length on coding exons
+# are dropped. Counts per class: final_outputs/<SP>.v3.ncRNA_summary.tsv.
+# A. palmeri (384 Mb): cmscan is the long step (see the wiki for timings).
+ncrna: false
+rfam_dir: rfam                 # Rfam.cm (+ cmpress index), Rfam.clanin, family.txt (setup.sh)
+ncrna_threads: 16             # tRNAscan-SE, pybarrnap, FEELnc
+ncrna_cmscan_chunks: 10       # cmscan: genome split in this many parallel SLURM jobs
+ncrna_cmscan_threads: 8       # threads per cmscan job (memory grows with threads)
+ncrna_max_coding_overlap: 0.5
+# lncRNA with FEELnc (filter, codpot shuffle mode, classifier), as BRAKER4 does with
+# transcript evidence. Its transcripts: ncrna_transcripts, a transcript GTF in
+# inputs/ (e.g. StringTie), or "" = StringTie -L on the Iso-Seq alignment (isoseq_reads).
+ncrna_lncrna: false
+ncrna_transcripts: ""
+
 # ---------------------------------------------------------------- QC
 # Local BUSCO lineage directory (compute nodes usually have no internet)
 busco_lineage: busco_downloads/lineages/poales_odb10

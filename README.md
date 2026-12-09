@@ -5,7 +5,7 @@ Structural and functional genome annotation for the **International Weed Genomic
 | Module | What it does | Main outputs |
 |---|---|---|
 | **Pre-processing** (`pre_processing_IWGC.py`, BRAKER4 only) | trim Illumina RNA-seq: FastQC → fastp → FastQC → MultiQC | trimmed read pairs, QC reports |
-| **Structural** | **EDTA** TE annotation → bedtools soft-mask → **BRAKER3** with proteins + **PacBio Iso-Seq** reads, or **BRAKER4** with proteins + trimmed **Illumina RNA-seq** (+ optional Iso-Seq, dual mode) → optional **Helixer** genes at loci BRAKER missed → GFF3 with IWGC gene IDs (+ optional UTRs) → BUSCO | `<SP>.v3.gff3`, proteins, CDS, BUSCO |
+| **Structural** | **EDTA** TE annotation → bedtools soft-mask → **BRAKER3** with proteins + **PacBio Iso-Seq** reads, or **BRAKER4** with proteins + trimmed **Illumina RNA-seq** (+ optional Iso-Seq, dual mode) → optional **Helixer** genes at loci BRAKER missed → GFF3 with IWGC gene IDs (+ optional UTRs) → BUSCO; optional ncRNA genes (tRNAscan-SE, barrnap, Infernal/Rfam, FEELnc) in a second GFF3 | `<SP>.v3.gff3`, proteins, CDS, BUSCO (+ `<SP>.v3.with_ncRNA.gff3`) |
 | **Functional** | MMseqs2 (NCBI, UniRef50, herbicide resistance), InterProScan, Pfam, SignalP/TargetP, MultiLoc2 | `functional_annotation.tsv`, IWGC-format `<SP>.functional.gff3` |
 
 On *Phalaris minor* (4.9 Gb, allotetraploid), BRAKER3 reached the same BUSCO completeness as the earlier MAKER pipeline (**95.9 % vs 96.1 %**) in **~11 h instead of ~5 days**.
@@ -45,6 +45,7 @@ cd IWGC_annotation_v3
 It ends with a dry run of both modules and a list of anything still missing.
 
 - On a **SLURM cluster**, add `--executor slurm --slurm-account <acct> --slurm-partition <part>`, plus `--slurm-gpu-partition <gpu>` for Helixer on a GPU. Each step then becomes its own SLURM job.
+- `--ncrna` also writes a GFF3 with ncRNA genes (tRNA, rRNA, snRNA, snoRNA, miRNA precursors, ...), using the tools of BRAKER4's `run_ncrna`; `--lncrna` adds FEELnc lncRNAs. The standard GFF3 does not change.
 - `--cores N` limits a local run.
 - `--images-from DIR` and `--databases-from DIR` reuse images and databases you already have.
 - Without `--rnaseq-dir`, the predictor is BRAKER3: proteins plus optional Iso-Seq.
@@ -77,6 +78,7 @@ NCBI GeneIDs (the `Dbxref` of the functional GFF3) are filled by the `ncbi_genei
 | File | Content |
 |---|---|
 | `structural/final_outputs/<SP>.v3.gff3` | gene models with IWGC IDs; column 2 = `BRAKER4`/`BRAKER3` or `Helixer` per line |
+| `structural/final_outputs/<SP>.v3.with_ncRNA.gff3` | (`ncrna: true`) the same genes + ncRNA genes (`ncRNA_gene` → `tRNA`, `rRNA`, `snoRNA`, ... → `exon`; IDs with `n`, e.g. `MySpChr01n000010`); counts in `<SP>.v3.ncRNA_summary.tsv` |
 | `structural/final_outputs/<SP>.v3.{proteins,cds,longest.proteins}.fa` | sequences |
 | `structural/busco_outputs/<SP>.v3.busco_summary.txt` | BUSCO |
 | `functional/functional_outputs/functional_annotation.tsv` | one row per protein: position, NCBI / UniRef50 / herbicide-resistance hits, InterPro, GO, Pfam, SignalP/TargetP, MultiLoc2 |
