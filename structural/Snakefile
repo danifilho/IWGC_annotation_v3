@@ -17,7 +17,10 @@ configfile: "config.yaml"
 
 V        = config["volume_name"].rstrip("/")
 SP       = config["species_abbreviation"]
-PREDICTOR = config.get("predictor", "braker3")
+# predictor "" = braker4 with RNA-seq (or a finished BRAKER4 run), else braker3
+PREDICTOR = config.get("predictor") or ("braker4" if config.get("rnaseq_dir") or config.get("braker4_results") else "braker3")
+if not config.get("fasta_file"):
+    raise ValueError("fasta_file is empty: put the genome in inputs/genome/ and run setup.sh, or set fasta_file")
 GENOME   = f"inputs/{config['fasta_file']}"
 GENOME_NAME = os.path.basename(config["fasta_file"])
 PREMASKED = config.get("softmasked_genome", "") or ""

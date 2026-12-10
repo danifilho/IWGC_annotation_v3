@@ -1,6 +1,9 @@
 ############################################################################
 # IWGC structural annotation v3 (EDTA + BRAKER3 or BRAKER4) — configuration
-# All paths below are RELATIVE to volume_name unless they start with "/".
+# setup.sh fills in the inputs: put them in inputs/genome/, inputs/proteins/,
+# inputs/rnaseq/, inputs/isoseq/ (inputs/softmasked/ optional), or write their
+# paths below (absolute, or relative to inputs/) and setup.sh links them in.
+# All other paths below are RELATIVE to volume_name unless they start with "/".
 # Every input must be a real file inside volume_name (not a symlink that
 # points outside it), unless its directory is listed in extra_binds:
 # containers only see the bound volume plus extra_binds.
@@ -10,27 +13,31 @@
 # inputs/, images/, scripts/). It is bind-mounted into every container.
 volume_name: /path/to/project/structural    # setup.sh fills this in
 
-# Species code: prefix of every gene ID (PhaMiChr01Cg000010) and of output files
-species_abbreviation: PhaMi
+# Species code: prefix of every gene ID (PhaMiChr01Cg000010) and of output files.
+# Required: setup.sh asks for it (--species) when it is empty.
+species_abbreviation: ""
 
 # Gene predictor:
 #   braker3  proteins (+ Iso-Seq reads), one braker.pl run
 #   braker4  proteins + trimmed Illumina RNA-seq, BRAKER4 Snakemake workflow
 #            (on this machine or SLURM, braker4_profile); see the BRAKER4 section below
-predictor: braker3
+#   ""       braker4 when there is RNA-seq, else braker3
+predictor: ""
 
 # Extra host directories bound into every container, e.g. where symlinks in
 # inputs/ point to. Also passed by run.sh and the BRAKER4 profile.
 extra_binds: []
 
 # ---------------------------------------------------------------- genome
-# Unmasked genome FASTA in inputs/. Simple headers only (no spaces).
-fasta_file: genome.fasta
+# Unmasked genome FASTA, path in inputs/ (setup.sh: the file in inputs/genome/).
+# Simple headers only (no spaces).
+fasta_file: ""
 
 # Masking: EDTA -> bedtools soft-mask with its TEanno.gff3. Two shortcuts:
 # te_annotation_gff  an EDTA *.mod.EDTA.TEanno.gff3 already made for this
 #                    genome, in inputs/: EDTA is skipped, only bedtools runs
 # softmasked_genome  an already soft-masked genome in inputs/: no masking
+#                    (setup.sh: the file in inputs/softmasked/)
 te_annotation_gff: ""
 softmasked_genome: ""
 
@@ -45,22 +52,23 @@ edta_extra: ""
 # ---------------------------------------------------------------- evidence
 # Protein FASTA files in inputs/, concatenated into one BRAKER protein DB.
 # Use a close relative AND a broad set (e.g. OrthoDB Viridiplantae, ~5.3M seqs);
-# BRAKER's ProtHint needs the broad set.
-protein_files:
-  - Lolium_rigidum_protein.fa
-  - Viridiplantae.fa
+# BRAKER's ProtHint needs the broad set. setup.sh: the files in inputs/proteins/
+# + OrthoDB Viridiplantae (downloaded).
+protein_files: []
 
 # Iso-Seq / PacBio long reads in inputs/: FLNC or HiFi READS (not collapsed
 # transcripts). Accepted: .bam (e.g. isoseq refine *.flnc.bam), .fasta/.fa,
 # .fastq/.fq (optionally .gz). Leave empty ("") for protein-only BRAKER3 (EP
 # mode) or Illumina-only BRAKER4 (ETP). braker4 + RNA-seq + Iso-Seq = dual mode.
-isoseq_reads: sample.flnc.bam
+# setup.sh: the file in inputs/isoseq/.
+isoseq_reads: ""
 
 # TRIMMED Illumina paired-end RNA-seq (predictor: braker4 only), e.g. the
 # trimmed/ folder of preprocessing/pre_processing_IWGC.py trim. Absolute path
 # allowed (BRAKER4 binds the cluster file systems itself). {lib} is taken from
 # rnaseq_libraries, or (empty list) from every file matching rnaseq_r1.
 # BRAKER4 names each library after its R1 file without "_R1".
+# setup.sh: inputs/rnaseq/ if it has pairs; it finds rnaseq_r1 / rnaseq_r2 too.
 rnaseq_dir: ""
 rnaseq_r1: "{lib}_R1.fq.gz"
 rnaseq_r2: "{lib}_R2.fq.gz"
@@ -156,7 +164,7 @@ ncrna_transcripts: ""
 
 # ---------------------------------------------------------------- QC
 # Local BUSCO lineage directory (compute nodes usually have no internet)
-busco_lineage: busco_downloads/lineages/poales_odb10
+busco_lineage: busco_downloads/lineages/embryophyta_odb10
 # BUSCO container; *_odb12 lineages need BUSCO 6 (ezlabgva/busco:v6.1.0_cv2)
 busco_image: images/busco.sif
 # Proteins longer than this are excluded from BUSCO (hmmsearch aborts > 100k aa)

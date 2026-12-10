@@ -1,55 +1,67 @@
 #!/usr/bin/env bash
-# setup.sh: prepare a project folder for the IWGC annotation pipeline v3 on any
-# Linux machine (workstation, server or SLURM cluster).
+# setup.sh: prepare the IWGC annotation pipeline v3 on any Linux machine
+# (workstation, server or SLURM cluster).
 #
 # Needs: Linux, conda (Miniforge/Miniconda/Anaconda), Singularity or Apptainer,
 # git, wget or curl, internet access for the downloads.
 #
-# Example (one workstation, BRAKER4 with RNA-seq, Helixer and UTRs):
-#   ./setup.sh --project /data/AmaPa_v3 --species AmaPa \
-#       --genome genome.fa --proteins relative_proteins.fa \
-#       --rnaseq-dir /data/rnaseq_trimmed --helixer --utrs \
-#       --busco-lineage eudicots_odb10 --iwgc-db /path/to/IWGC_functional_databases
-#   cd /data/AmaPa_v3/structural && ./run.sh      # then functional/ the same way
+# Usual use: clone the repository, put the inputs in their folders, run setup.sh
+#   structural/inputs/genome/      the genome FASTA (one file)
+#   structural/inputs/proteins/    proteins of close relatives (OrthoDB is added)
+#   structural/inputs/rnaseq/      trimmed RNA-seq pairs <lib>_R1/_R2.fq.gz -> BRAKER4
+#   structural/inputs/isoseq/      Iso-Seq FLNC reads (one file)
+#   structural/inputs/softmasked/  optional: a soft-masked genome (EDTA is skipped)
+#   structural/config.yaml         species_abbreviation and the options
+#                                  (helixer, add_utrs, ncrna, ...); paths there,
+#                                  absolute or in inputs/, are used instead of the folders
+#   functional/databases/          the two IWGC databases (current/, herb_res_prots/)
 #
-# Run ./setup.sh --help for every option. Running it again on the same project
-# skips what is already there (images, databases, conda environments).
+#   ./setup.sh            find the inputs, show them, ask, then download what is missing
+#   ./setup.sh --check    only find and show the inputs
+# Every option below overrides what is found. Run ./setup.sh --help for all of
+# them. Running it again skips what is already there.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() { sed -n '/^# OPTIONS/,/^# END/p' "$0" | sed 's/^# \{0,1\}//; /^OPTIONS$/d; /^END$/d'; exit "${1:-0}"; }
 # OPTIONS
-#  Required
-#   --project DIR            project folder; structural/ and functional/ are made inside
-#   --species CODE           species code, prefix of every gene ID (e.g. AmaPa)
-#  Inputs (copied, or hard-linked when on the same file system, into inputs/)
+#  Project
+#   --project DIR            project folder (default: this repository); with another
+#                            folder, structural/ and functional/ are made inside it
+#   --species CODE           species code, prefix of every gene ID (e.g. AmaPa);
+#                            default: species_abbreviation of structural/config.yaml
+#   --check                  find and show the inputs, then stop (changes nothing)
+#   --yes                    do not ask before starting
+#  Inputs: default = structural/config.yaml, else the folders in structural/inputs/
 #   --genome FILE            unmasked genome FASTA, simple headers
 #   --proteins FILE [...]    protein FASTA of close relatives (OrthoDB Viridiplantae is added)
-#   --rnaseq-dir DIR         trimmed paired-end RNA-seq, <lib>_R1.fq.gz / <lib>_R2.fq.gz
-#                            (pattern: --rnaseq-r1 / --rnaseq-r2); selects predictor braker4
+#   --rnaseq-dir DIR         trimmed paired-end RNA-seq (pattern found, or --rnaseq-r1 / --rnaseq-r2
+#                            like "{lib}_R1.fq.gz"); selects predictor braker4
 #   --isoseq FILE            Iso-Seq / PacBio FLNC reads (.bam, .fa, .fq, optionally .gz)
 #   --softmasked-genome FILE already soft-masked genome: skips EDTA
-#  Annotation
-#   --predictor braker3|braker4   default: braker4 with --rnaseq-dir, else braker3
-#   --helixer                add Helixer genes at loci BRAKER missed
-#   --utrs                   add 5'/3' UTRs (BRAKER4 transcripts, then Helixer)
-#   --ncrna                  also write <SP>.v3.with_ncRNA.gff3: + tRNA, rRNA, Rfam ncRNA genes
-#                            (BRAKER4 run_ncrna tools; downloads Rfam, ~400 MB)
-#   --lncrna                 with --ncrna: + FEELnc lncRNAs (transcripts: StringTie on --isoseq)
+#  Annotation: default = structural/config.yaml
+#   --predictor braker3|braker4   default: braker4 with RNA-seq, else braker3
+#   --helixer / --no-helixer      Helixer genes at loci BRAKER missed
+#   --utrs / --no-utrs            5'/3' UTRs (BRAKER4 transcripts, then Helixer)
+#   --ncrna / --no-ncrna          also write <SP>.v3.with_ncRNA.gff3: + tRNA, rRNA, Rfam ncRNA genes
+#                                 (BRAKER4 run_ncrna tools; downloads Rfam, ~400 MB)
+#   --lncrna                 with --ncrna: + FEELnc lncRNAs (transcripts: StringTie on the Iso-Seq)
 #   --busco-lineage NAME     BUSCO lineage (default: embryophyta_odb10; *_odb12 uses BUSCO 6)
 #   --orthodb-version 11|12  OrthoDB Viridiplantae release to download (default: 12)
 #  Functional databases
-#   --signalp-targetp DIR    folder with SignalP 5.0b and TargetP 2.0 for Linux (folders
-#                            signalp-5.0b/ targetp-2.0/ or their .tar.gz; DTU licence)
 #   --iwgc-db DIR            folder with current/GenomesDatabase.v1.fixed.prot and
-#                            herb_res_prots/total_KO_labeled.fasta (not public; ask the lab)
+#                            herb_res_prots/total_KO_labeled.fasta (not public; ask the lab);
+#                            default: functional/databases/, else the lab copy if this machine has it
+#   --signalp-targetp DIR    SignalP 5.0b and TargetP 2.0 for Linux (folders signalp-5.0b/
+#                            targetp-2.0/ or their .tar.gz; DTU licence); default:
+#                            functional/inputs/signalp_targetp/ if it exists
 #   --databases-from DIR     reuse a complete functional databases/ folder (hard links or copy)
 #  Machine
-#   --executor local|slurm   local: everything on this machine (default);
-#                            slurm: every step is its own SLURM job
-#   --cores N                local: cores to use (default: all)
-#   --slurm-account NAME     slurm: account (sbatch -A)
-#   --slurm-partition NAME   slurm: partition for the steps
+#   --executor local|slurm   default: slurm if sbatch is on PATH, else local
+#   --cores N                most threads of one step (default: local, all cores of this
+#                            machine; slurm, 128, so each step uses its own default)
+#   --slurm-account NAME     slurm: account (default: your SLURM default account)
+#   --slurm-partition NAME   slurm: partition for the steps (default: the cluster's)
 #   --slurm-gpu-partition NAME   slurm: partition with GPUs for Helixer (else Helixer runs on CPU)
 #   --conda-env NAME         conda environment for Snakemake (default: iwgc)
 #   --images-from DIR        reuse .sif images from DIR (symlinked) instead of pulling them
@@ -58,14 +70,18 @@ usage() { sed -n '/^# OPTIONS/,/^# END/p' "$0" | sed 's/^# \{0,1\}//; /^OPTIONS$
 # END
 
 # ------------------------------------------------------------------ options
-PROJECT=""; SP=""; GENOME=""; PROTEINS=(); RNASEQ=""; R1="{lib}_R1.fq.gz"; R2="{lib}_R2.fq.gz"
-ISOSEQ=""; SOFTMASKED=""; PREDICTOR=""; HELIXER=false; UTRS=false; NCRNA=false; LNCRNA=false; LINEAGE="embryophyta_odb10"
-ODB=12; IWGC_DB=""; DB_FROM=""; EXECUTOR=local; CORES=""; ACCOUNT=""; PARTITION=""; GPU_PARTITION=""
-ENV_NAME=iwgc; IMAGES_FROM=""; SIGTARP=""; SKIP_DL=false; MODULES="structural,functional"
+PROJECT=""; SP=""; GENOME=""; PROTEINS=(); RNASEQ=""; R1=""; R2=""
+ISOSEQ=""; SOFTMASKED=""; PREDICTOR=""; OPTS=(); LINEAGE=""
+ODB=12; IWGC_DB=""; DB_FROM=""; EXECUTOR=""; CORES=""; ACCOUNT=""; PARTITION=""; GPU_PARTITION=""
+ENV_NAME=iwgc; IMAGES_FROM=""; SIGTARP=""; SKIP_DL=false; MODULES="structural,functional"; CHECK=false; YES=false
+# lab copy of the IWGC functional databases, used when --iwgc-db is not given
+IWGC_DB_DEFAULTS=(/mnt/ufs18/rs-028/Weed_lab/software/IWGC_functional_databases)
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) PROJECT=$2; shift 2 ;;
     --species) SP=$2; shift 2 ;;
+    --check) CHECK=true; shift ;;
+    --yes|-y) YES=true; shift ;;
     --genome) GENOME=$2; shift 2 ;;
     --proteins) shift; while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do PROTEINS+=("$1"); shift; done ;;
     --rnaseq-dir) RNASEQ=$2; shift 2 ;;
@@ -74,10 +90,13 @@ while [ $# -gt 0 ]; do
     --isoseq) ISOSEQ=$2; shift 2 ;;
     --softmasked-genome) SOFTMASKED=$2; shift 2 ;;
     --predictor) PREDICTOR=$2; shift 2 ;;
-    --helixer) HELIXER=true; shift ;;
-    --utrs) UTRS=true; shift ;;
-    --ncrna) NCRNA=true; shift ;;
-    --lncrna) NCRNA=true; LNCRNA=true; shift ;;
+    --helixer) OPTS+=(helixer=true); shift ;;
+    --no-helixer) OPTS+=(helixer=false); shift ;;
+    --utrs) OPTS+=(add_utrs=true); shift ;;
+    --no-utrs) OPTS+=(add_utrs=false); shift ;;
+    --ncrna) OPTS+=(ncrna=true); shift ;;
+    --no-ncrna) OPTS+=(ncrna=false ncrna_lncrna=false); shift ;;
+    --lncrna) OPTS+=(ncrna=true ncrna_lncrna=true); shift ;;
     --busco-lineage) LINEAGE=$2; shift 2 ;;
     --orthodb-version) ODB=$2; shift 2 ;;
     --iwgc-db) IWGC_DB=$2; shift 2 ;;
@@ -96,9 +115,12 @@ while [ $# -gt 0 ]; do
     *) echo "unknown option: $1 (see --help)" >&2; exit 1 ;;
   esac
 done
-[ -n "$PROJECT" ] && [ -n "$SP" ] || { echo "--project and --species are required (see --help)" >&2; exit 1; }
+[ -n "$PROJECT" ] || PROJECT=$REPO
+if [ -z "$EXECUTOR" ]; then command -v sbatch >/dev/null 2>&1 && EXECUTOR=slurm || EXECUTOR=local; fi
 [ "$EXECUTOR" = local ] || [ "$EXECUTOR" = slurm ] || { echo "--executor must be local or slurm" >&2; exit 1; }
-[ -n "$PREDICTOR" ] || { [ -n "$RNASEQ" ] && PREDICTOR=braker4 || PREDICTOR=braker3; }
+if [ "$EXECUTOR" = slurm ] && [ -z "$ACCOUNT" ] && command -v sacctmgr >/dev/null 2>&1; then
+  ACCOUNT=$(sacctmgr -n -P show user "$USER" format=defaultaccount 2>/dev/null | head -1 || true)
+fi
 case ",$MODULES," in *,structural,*) DO_S=true ;; *) DO_S=false ;; esac
 case ",$MODULES," in *,functional,*) DO_F=true ;; *) DO_F=false ;; esac
 
@@ -126,7 +148,9 @@ else echo "ERROR: Singularity or Apptainer is required (https://apptainer.org/do
 command -v git >/dev/null 2>&1 || { echo "ERROR: git not found" >&2; exit 1; }
 command -v wget >/dev/null 2>&1 || command -v curl >/dev/null 2>&1 || { echo "ERROR: wget or curl is required" >&2; exit 1; }
 [ "$EXECUTOR" = local ] || command -v sbatch >/dev/null 2>&1 || { echo "ERROR: --executor slurm but sbatch is not on PATH" >&2; exit 1; }
-[ -n "$CORES" ] || CORES=$(nproc)
+# local: the cores of this machine. SLURM: each step is its own job, so the
+# machine running setup.sh does not limit the threads (they are capped per step)
+if [ -z "$CORES" ]; then [ "$EXECUTOR" = slurm ] && CORES=128 || CORES=$(nproc); fi
 CONDA_BASE=$(conda info --base)
 echo "conda: $CONDA_BASE   containers: $SING $($SING --version | awk '{print $NF}')   cores: $CORES   executor: $EXECUTOR"
 
@@ -140,6 +164,9 @@ else
   $CMD env create -y -n "$ENV_NAME" -f "$REPO/environment.yml"
 fi
 set +u; conda activate "$ENV_NAME"; set -u
+# the environment's own python (cluster modules can put another python3 first on PATH)
+PY=python3; [ -x "${CONDA_PREFIX:-}/bin/python3" ] && PY=$CONDA_PREFIX/bin/python3
+"$PY" -c "import yaml" || { echo "ERROR: python of conda environment '$ENV_NAME' has no PyYAML" >&2; exit 1; }
 snakemake --version >/dev/null
 
 mkdir -p "$PROJECT"; PROJECT=$(cd "$PROJECT" && pwd -P)
@@ -147,7 +174,7 @@ mkdir -p "$PROJECT"; PROJECT=$(cd "$PROJECT" && pwd -P)
 mkdir -p "$PROJECT/tmp/cache"
 export SINGULARITY_CACHEDIR=$PROJECT/tmp/cache APPTAINER_CACHEDIR=$PROJECT/tmp/cache
 export SINGULARITY_TMPDIR=$PROJECT/tmp APPTAINER_TMPDIR=$PROJECT/tmp TMPDIR=$PROJECT/tmp
-CFG() { python3 "$REPO/common/configure.py" "$@"; }
+CFG() { "$PY" "$REPO/common/configure.py" "$@"; }
 min() { [ "$1" -lt "$2" ] && echo "$1" || echo "$2"; }
 
 # ------------------------------------------------------------------ helpers: images
@@ -199,9 +226,9 @@ executor: slurm
 jobs: 10
 latency-wait: 120
 default-resources:
-  slurm_account: "${ACCOUNT}"
-  slurm_partition: "${PARTITION}"
-  runtime: 4320
+${ACCOUNT:+  slurm_account: "$ACCOUNT"
+}${PARTITION:+  slurm_partition: "$PARTITION"
+}  runtime: 4320
   mem_mb: 16000
 set-resources:
   busco:
@@ -224,39 +251,94 @@ EOF
   fi
 }
 
+# ================================================================== INPUTS
+S=$PROJECT/structural; F=$PROJECT/functional
+copy_module() {  # copy_module NAME: Snakefile, scripts and config.yaml into the project
+  local m=$PROJECT/$1
+  mkdir -p "$m/inputs" "$m/images"
+  [ "$m" -ef "$REPO/$1" ] && return 0      # the project is this repository
+  cp "$REPO/$1/Snakefile" "$m/"
+  rm -rf "$m/scripts" && cp -r "$REPO/$1/scripts" "$m/scripts"
+  [ -f "$m/config.yaml" ] || cp "$REPO/$1/config.yaml" "$m/config.yaml"
+}
+mkdir -p "$PROJECT/tmp"
+copy_module structural      # the inputs and species code are read from structural/
+$DO_F && copy_module functional
+cfg_get() { "$PY" -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])) or {}).get(sys.argv[2]) or "")' "$1" "$2"; }
+
+DETECT=("$PY" "$REPO/common/detect_inputs.py" --module "$S")
+[ -n "$SP" ] && DETECT+=(--species "$SP")
+[ -n "$GENOME" ] && DETECT+=(--genome "$GENOME")
+[ -n "$SOFTMASKED" ] && DETECT+=(--softmasked "$SOFTMASKED")
+[ ${#PROTEINS[@]} -gt 0 ] && DETECT+=(--proteins "${PROTEINS[@]}")
+[ -n "$ISOSEQ" ] && DETECT+=(--isoseq "$ISOSEQ")
+[ -n "$RNASEQ" ] && DETECT+=(--rnaseq-dir "$RNASEQ")
+[ -n "$R1" ] && DETECT+=(--rnaseq-r1 "$R1")
+[ -n "$R2" ] && DETECT+=(--rnaseq-r2 "$R2")
+[ -n "$PREDICTOR" ] && DETECT+=(--predictor "$PREDICTOR")
+[ -n "$LINEAGE" ] && DETECT+=(--busco-lineage "$LINEAGE")
+for o in "${OPTS[@]+"${OPTS[@]}"}"; do DETECT+=(--opt "$o"); done
+
+# IWGC functional databases: --iwgc-db, functional/databases/, else the lab copy
+IWGC_HAVE=false
+[ -s "$F/databases/current/GenomesDatabase.v1.fixed.prot" ] && [ -s "$F/databases/herb_res_prots/total_KO_labeled.fasta" ] && IWGC_HAVE=true
+if [ -z "$IWGC_DB" ] && ! $IWGC_HAVE; then
+  for d in "${IWGC_DB_DEFAULTS[@]}"; do [ -s "$d/current/GenomesDatabase.v1.fixed.prot" ] && { IWGC_DB=$d; break; }; done
+fi
+if [ -z "$SIGTARP" ] && ls -d "$F/inputs/signalp_targetp"/signalp-5.0b* "$F/inputs/signalp_targetp"/targetp-2.0* >/dev/null 2>&1; then
+  SIGTARP=$(cd "$F/inputs/signalp_targetp" && pwd -P)
+fi
+
+say "Inputs found (project: $PROJECT)"
+if $DO_S; then
+  "${DETECT[@]}" || { echo; echo "Fix the above, then run setup.sh again (see --help)." >&2; exit 1; }
+else
+  [ -n "$SP" ] || SP=$(cfg_get "$S/config.yaml" species_abbreviation)
+  [ -n "$SP" ] || { echo "--species is required (or species_abbreviation in $S/config.yaml)" >&2; exit 1; }
+  printf '  %-23s  %s\n' "Species code" "$SP"
+fi
+row() { printf '  %-23s  %s\n' "$1" "$2"; }
+if $DO_F; then
+  if $IWGC_HAVE; then row "IWGC databases" "functional/databases/"
+  elif [ -n "$IWGC_DB" ]; then row "IWGC databases" "$IWGC_DB  -> functional/databases/"
+  else row "IWGC databases" "not found: put current/ and herb_res_prots/ in functional/databases/ or give --iwgc-db"; fi
+  if [ -e "$F/images/sigtarp.sif" ]; then row "SignalP/TargetP" "images/sigtarp.sif"
+  elif [ -n "$IMAGES_FROM" ] && [ -e "$IMAGES_FROM/sigtarp.sif" ]; then row "SignalP/TargetP" "$IMAGES_FROM/sigtarp.sif"
+  elif [ -n "$SIGTARP" ]; then row "SignalP/TargetP" "$SIGTARP  -> built into images/sigtarp.sif"
+  else row "SignalP/TargetP" "not found: put signalp-5.0b and targetp-2.0 (DTU) in functional/inputs/signalp_targetp/"; fi
+fi
+if [ "$EXECUTOR" = slurm ]; then row "Machine" "SLURM, account ${ACCOUNT:-cluster default}, partition ${PARTITION:-cluster default}"
+else row "Machine" "this machine, $CORES cores"; fi
+$CHECK && { echo; echo "(--check: nothing was changed)"; exit 0; }
+if ! $YES && [ -t 0 ]; then
+  read -r -p "Continue (download what is missing, write the configs)? [Y/n] " ans
+  case "$ans" in [nN]*) echo "stopped"; exit 0 ;; esac
+fi
+if $DO_S; then
+  "${DETECT[@]}" --apply --out "$PROJECT/tmp/inputs.sh" >/dev/null
+  source "$PROJECT/tmp/inputs.sh"
+fi
+
 # ================================================================== STRUCTURAL
 if $DO_S; then
-  S=$PROJECT/structural
   say "Structural module: $S"
-  mkdir -p "$S/inputs" "$S/images" "$PROJECT/tmp"
-  cp "$REPO/structural/Snakefile" "$S/"
-  rm -rf "$S/scripts" && cp -r "$REPO/structural/scripts" "$S/scripts"
-  [ -f "$S/config.yaml" ] || cp "$REPO/structural/config.yaml" "$S/config.yaml"
-  BINDS=()
-  SET=(volume_name="$S" species_abbreviation="$SP" braker_species="${SP}_v3" predictor="$PREDICTOR"
+  SET+=(volume_name="$S" braker_species="${SP}_v3"
        edta_threads="$(min 8 "$CORES")" minimap2_threads="$(min 32 "$CORES")" braker_threads="$(min 48 "$CORES")"
-       busco_threads="$(min 16 "$CORES")" helixer="$HELIXER" add_utrs="$UTRS"
-       ncrna="$NCRNA" ncrna_lncrna="$LNCRNA" ncrna_threads="$(min 16 "$CORES")")
+       busco_threads="$(min 16 "$CORES")" ncrna_threads="$(min 16 "$CORES")")
 
-  # inputs
-  if [ -n "$GENOME" ]; then place "$GENOME" "$S/inputs"; SET+=(fasta_file="$(basename "$GENOME")"); fi
-  if [ -n "$SOFTMASKED" ]; then place "$SOFTMASKED" "$S/inputs"; SET+=(softmasked_genome="$(basename "$SOFTMASKED")"); fi
-  PF=()
-  for p in "${PROTEINS[@]+"${PROTEINS[@]}"}"; do place "$p" "$S/inputs"; PF+=("$(basename "$p")"); done
-  ODB_FA=Viridiplantae.odb$ODB.fa
-  if [ ! -s "$S/inputs/$ODB_FA" ]; then
-    if $SKIP_DL; then warn "OrthoDB Viridiplantae missing: $S/inputs/$ODB_FA"
-    else echo "downloading OrthoDB v$ODB Viridiplantae"
-      fetch "https://bioinf.uni-greifswald.de/bioinf/partitioned_odb$ODB/Viridiplantae.fa.gz" "$S/inputs/$ODB_FA.gz"
-      gunzip -f "$S/inputs/$ODB_FA.gz"; fi
+  # proteins: + OrthoDB Viridiplantae, unless one is already listed
+  PF=("${PROTEIN_FILES[@]+"${PROTEIN_FILES[@]}"}")
+  if ! $HAS_ODB; then
+    ODB_FA=Viridiplantae.odb$ODB.fa
+    if [ ! -s "$S/inputs/$ODB_FA" ]; then
+      if $SKIP_DL; then warn "OrthoDB Viridiplantae missing: $S/inputs/$ODB_FA"
+      else echo "downloading OrthoDB v$ODB Viridiplantae"
+        fetch "https://bioinf.uni-greifswald.de/bioinf/partitioned_odb$ODB/Viridiplantae.fa.gz" "$S/inputs/$ODB_FA.gz"
+        gunzip -f "$S/inputs/$ODB_FA.gz"; fi
+    fi
+    PF+=("$ODB_FA")
   fi
-  PF+=("$ODB_FA")
   SET+=("protein_files=[$(IFS=,; echo "${PF[*]}")]")
-  if [ -n "$ISOSEQ" ]; then place "$ISOSEQ" "$S/inputs"; SET+=(isoseq_reads="$(basename "$ISOSEQ")"); else SET+=(isoseq_reads=); fi
-  if [ -n "$RNASEQ" ]; then
-    RNASEQ=$(cd "$RNASEQ" && pwd -P); BINDS+=("$RNASEQ")
-    SET+=(rnaseq_dir="$RNASEQ" rnaseq_r1="$R1" rnaseq_r2="$R2")
-  fi
 
   # BUSCO lineage + image
   if [[ "$LINEAGE" == *_odb12 ]]; then BIMG=busco_v6.1.0.sif; BURI=docker://ezlabgva/busco:v6.1.0_cv2
@@ -268,12 +350,12 @@ if $DO_S; then
   pull "$S" samtools.sif docker://staphb/samtools:1.19
   pull "$S" gffread.sif docker://quay.io/biocontainers/gffread:0.12.7--h077b44d_6
   if [ "$PREDICTOR" = braker3 ]; then
-    if [ -n "$ISOSEQ" ]; then pull "$S" braker3_isoseq.sif docker://teambraker/braker3:isoseq; else pull "$S" braker3.sif docker://teambraker/braker3:latest; fi
+    if $HAS_ISOSEQ; then pull "$S" braker3_isoseq.sif docker://teambraker/braker3:isoseq; else pull "$S" braker3.sif docker://teambraker/braker3:latest; fi
   else
     pull "$S" braker3.sif docker://teambraker/braker3:v3.1.1   # TSEBRA (Helixer) and UTR steps
   fi
-  [ -n "$ISOSEQ" ] && pull "$S" minimap2.sif docker://staphb/minimap2:2.26
-  if [ -z "$SOFTMASKED" ]; then
+  $HAS_ISOSEQ && pull "$S" minimap2.sif docker://staphb/minimap2:2.26
+  if ! $HAS_SOFTMASKED; then
     pull "$S" bedtools.sif docker://quay.io/biocontainers/bedtools:2.31.1--h13024bc_3
     build "$S" EDTA.sif "$REPO/structural/containers/EDTA_1.9.6.def"
   fi
@@ -299,7 +381,6 @@ if $DO_S; then
     if $LNCRNA; then
       pull "$S" feelnc.sif docker://quay.io/biocontainers/feelnc:0.2--pl526_0
       pull "$S" stringtie.sif docker://quay.io/biocontainers/stringtie:3.0.3--h29c0135_0
-      [ -n "$ISOSEQ" ] || warn "--lncrna without --isoseq: set ncrna_transcripts (a transcript GTF in inputs/) in config.yaml"
     fi
     RF=$S/rfam
     if [ ! -s "$RF/Rfam.cm.i1m" ]; then
@@ -330,12 +411,14 @@ if $DO_S; then
     if [ ! -d "$B4" ]; then git clone -q https://github.com/Gaius-Augustus/BRAKER4.git "$B4" && git -C "$B4" checkout -q 6a5ee16591a0a15872aa838d9dee68e54f614ee0; fi
     if [ ! -x "$B4ENV/bin/snakemake" ]; then
       conda create -y -q -p "$B4ENV" -c conda-forge python=3.11 pip >/dev/null
-      PYTHONNOUSERSITE=1 PIP_CONFIG_FILE=/dev/null PIP_KEYRING_PROVIDER=disabled \
+      # no PYTHONPATH/PYTHONHOME: a cluster's Python module would make pip touch its packages
+      env -u PYTHONPATH -u PYTHONHOME PYTHONNOUSERSITE=1 PIP_CONFIG_FILE=/dev/null PIP_KEYRING_PROVIDER=disabled \
         "$B4ENV/bin/pip" install -q snakemake==8.18.2 snakemake-executor-plugin-slurm==2.6.0 pandas
     fi
     cat > "$T/braker4_env.sh" <<EOF
 # BRAKER4's Snakemake 8 (sourced by the structural braker rule)
 export PATH="$B4ENV/bin:\$PATH" PYTHONNOUSERSITE=1
+unset PYTHONPATH PYTHONHOME
 export SINGULARITY_CACHEDIR="$PROJECT/tmp" APPTAINER_CACHEDIR="$PROJECT/tmp"
 EOF
     mkdir -p "$T/braker4_profile" "$T/singularity_images"
@@ -351,9 +434,9 @@ singularity-args: '$B4BINDS --env "PREPEND_PATH=/opt/conda/bin"'
 rerun-triggers: mtime
 latency-wait: 120
 default-resources:
-  slurm_account: "$ACCOUNT"
-  slurm_partition: "$PARTITION"
-  tmpdir: "'$PROJECT/tmp'"
+${ACCOUNT:+  slurm_account: "$ACCOUNT"
+}${PARTITION:+  slurm_partition: "$PARTITION"
+}  tmpdir: "'$PROJECT/tmp'"
 EOF
     else
       cat > "$T/braker4_profile/config.yaml" <<EOF
@@ -377,16 +460,21 @@ fi
 
 # ================================================================== FUNCTIONAL
 if $DO_F; then
-  F=$PROJECT/functional
   say "Functional module: $F"
-  mkdir -p "$F/inputs" "$F/images" "$F/databases" "$PROJECT/tmp"
-  cp "$REPO/functional/Snakefile" "$F/"
-  rm -rf "$F/scripts" && cp -r "$REPO/functional/scripts" "$F/scripts"
-  [ -f "$F/config.yaml" ] || cp "$REPO/functional/config.yaml" "$F/config.yaml"
-  SET=(volume_name="$F" species_name="$SP" final_filtering_gff="$SP.v3.gff3"
+  mkdir -p "$F/databases"
+  [ -n "${GENOME_REL:-}" ] || GENOME_REL=$(cfg_get "$S/config.yaml" fasta_file)
+  SET=(volume_name="$F" species_name="$SP" final_filtering_gff="$SP.v3.gff3" fasta_file="$GENOME_REL"
        mmseqs_threads="$(min 20 "$CORES")" interproscan_threads="$(min 30 "$CORES")"
        multiloc_jobs="$(min 20 "$CORES")")
-  if [ -n "$GENOME" ]; then place "$GENOME" "$F/inputs"; SET+=(fasta_file="$(basename "$GENOME")"); fi
+  # the genome of the structural module (run.sh also takes it when it is missing)
+  if [ -e "$S/inputs/$GENOME_REL" ] && [ ! -e "$F/inputs/$GENOME_REL" ]; then
+    mkdir -p "$(dirname "$F/inputs/$GENOME_REL")"
+    ln "$S/inputs/$GENOME_REL" "$F/inputs/$GENOME_REL" 2>/dev/null \
+      || ln -s "$(readlink -f "$S/inputs/$GENOME_REL")" "$F/inputs/$GENOME_REL"
+  fi
+  if [ -L "$F/inputs/$GENOME_REL" ]; then
+    SET+=("extra_binds=[$(dirname "$(readlink -f "$F/inputs/$GENOME_REL")")]")
+  fi
 
   pull "$F" agat.sif     docker://quay.io/biocontainers/agat:1.4.0--pl5321hdfd78af_0
   pull "$F" gffread.sif  docker://quay.io/biocontainers/gffread:0.12.7--h077b44d_6

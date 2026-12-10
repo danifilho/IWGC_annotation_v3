@@ -23,41 +23,60 @@ On *Phalaris minor* (4.9 Gb, allotetraploid), BRAKER3 reached the same BUSCO com
 
 ## 2. Set up a project
 
+The cloned repository is the project: put the inputs in its folders, then run `setup.sh`.
+
 ```bash
-git clone https://github.com/danifilho/IWGC_annotation_v3.git
-cd IWGC_annotation_v3
-./setup.sh --project /path/to/MySp_v3 --species MySp \
-    --genome genome.fasta --proteins close_relative_proteins.fa \
-    --rnaseq-dir /path/to/rnaseq/trimmed \
-    --isoseq sample.flnc.bam \
-    --helixer --utrs --busco-lineage eudicots_odb10 \
-    --iwgc-db /path/to/IWGC_functional_databases
+git clone https://github.com/danifilho/IWGC_annotation_v3.git MySp_v3
+cd MySp_v3
 ```
 
-`setup.sh` creates `MySp_v3/structural/` and `MySp_v3/functional/` and fills them:
-- the conda environment `iwgc` (`environment.yml`);
-- the container images; EDTA is built from `structural/containers/EDTA_1.9.6.def`, which needs `--fakeroot`;
-- OrthoDB Viridiplantae, the BUSCO lineage and the Helixer model;
-- UniRef50, Pfam-A and the InterProScan data (large downloads);
-- for BRAKER4, its workflow and environment;
-- both `config.yaml` files, set for this machine.
+**1. Inputs**: copy, hard-link or symlink them into their folders ([structural/inputs/README.md](structural/inputs/README.md)):
 
-It ends with a dry run of both modules and a list of anything still missing.
+| Folder | What |
+|---|---|
+| `structural/inputs/genome/` | the genome FASTA (one file, simple headers) |
+| `structural/inputs/proteins/` | proteins of close relatives (OrthoDB Viridiplantae is added) |
+| `structural/inputs/rnaseq/` | trimmed RNA-seq pairs `<lib>_R1.fq.gz` / `<lib>_R2.fq.gz` → BRAKER4 (trim them with `preprocessing/`) |
+| `structural/inputs/isoseq/` | Iso-Seq FLNC reads (one file) |
+| `structural/inputs/softmasked/` | optional: a soft-masked genome, so EDTA is skipped |
+| `functional/databases/` | the two IWGC databases, `current/` and `herb_res_prots/` (lab members: they are taken from `Weed_lab/software/IWGC_functional_databases/` when missing) |
+| `functional/inputs/signalp_targetp/` | SignalP 5.0b and TargetP 2.0 for Linux (DTU licence) |
 
-- On a **SLURM cluster**, add `--executor slurm --slurm-account <acct> --slurm-partition <part>`, plus `--slurm-gpu-partition <gpu>` for Helixer on a GPU. Each step then becomes its own SLURM job.
-- `--ncrna` also writes a GFF3 with ncRNA genes (tRNA, rRNA, snRNA, snoRNA, miRNA precursors, ...), using the tools of BRAKER4's `run_ncrna`; `--lncrna` adds FEELnc lncRNAs. The standard GFF3 does not change.
-- `--cores N` limits a local run.
-- `--images-from DIR` and `--databases-from DIR` reuse images and databases you already have.
-- Without `--rnaseq-dir`, the predictor is BRAKER3: proteins plus optional Iso-Seq.
+Or leave a folder empty and write the path in `structural/config.yaml` (`fasta_file`, `protein_files`, `rnaseq_dir`, `isoseq_reads`, `softmasked_genome`; absolute, or relative to `inputs/`).
 
-All options: `./setup.sh --help`. All config keys: [Configuration](https://github.com/danifilho/IWGC_annotation_v3/wiki/Configuration). The manual setup, image list and database downloads are on [Installation and setup](https://github.com/danifilho/IWGC_annotation_v3/wiki/Installation-and-Setup).
+**2. `structural/config.yaml`**: set `species_abbreviation` (prefix of every gene ID, e.g. `AmaPa`) and the options: `helixer`, `add_utrs`, `ncrna` (+ `ncrna_lncrna`), `busco_lineage`.
 
-> Every file the containers read must be a **real file or a hard link inside the module folder**, or in a folder listed in `extra_binds`. `setup.sh` places the inputs this way.
+**3. `./setup.sh`** finds the inputs and shows them:
+
+```
+  Species code             AmaPa   [config.yaml]
+  Genome                   genome/AmaPa.fa  (391 Mb)   [inputs/genome/]
+  Soft-masked genome       -  -> EDTA masks the genome
+  Proteins                 proteins/relative.fa + OrthoDB Viridiplantae (downloaded)   [inputs/proteins/]
+  Iso-Seq reads            isoseq/AmaPa.flnc.bam   [inputs/isoseq/]
+  RNA-seq (trimmed pairs)  21 libraries in .../structural/inputs/rnaseq  ({lib}_R1.fq.gz)   [inputs/rnaseq/]
+  Predictor                braker4 (dual mode: + Iso-Seq)   [RNA-seq found]
+  Options                  Helixer, UTRs, ncRNA   [config.yaml]
+  Machine                  SLURM, account general, partition cluster default
+Continue (download what is missing, write the configs)? [Y/n]
+```
+
+If an input is missing or unclear (no genome, two genome files, no species code), it says what to put where and stops. `./setup.sh --check` only shows what it found. Then it:
+- creates the conda environment `iwgc` (`environment.yml`);
+- pulls the container images; EDTA is built from `structural/containers/EDTA_1.9.6.def`, which needs `--fakeroot`;
+- downloads OrthoDB Viridiplantae, the BUSCO lineage, the Helixer model, Rfam (`ncrna`), UniRef50, Pfam-A and the InterProScan data (large);
+- for BRAKER4, installs its workflow and environment;
+- writes both `config.yaml` files and the run scripts for this machine (SLURM when `sbatch` is there);
+- ends with a dry run of both modules and a list of anything still missing.
+
+Every option overrides what it finds: `--species`, `--genome`, `--proteins`, `--rnaseq-dir`, `--isoseq`, `--softmasked-genome`, `--helixer`/`--no-helixer`, `--utrs`, `--ncrna`/`--lncrna`, `--busco-lineage`, `--slurm-account`, `--slurm-partition`, `--slurm-gpu-partition` (Helixer on a GPU), `--images-from DIR` and `--databases-from DIR` (reuse what you have), `--project DIR` (another folder than the repository), `--yes` (do not ask). All options: `./setup.sh --help`. All config keys: [Configuration](https://github.com/danifilho/IWGC_annotation_v3/wiki/Configuration). Manual setup, image list and database downloads: [Installation and setup](https://github.com/danifilho/IWGC_annotation_v3/wiki/Installation-and-Setup).
+
+> Containers see only the module folder and the folders in `extra_binds`. setup.sh adds the folders that symlinked inputs point to.
 
 ## 3. Run
 
 ```bash
-cd /path/to/MySp_v3/structural
+cd structural
 ./run.sh -n                     # dry run
 ./run.sh                        # this machine;  on SLURM: ./submit_slurm.sh
 cd ../functional
@@ -91,10 +110,10 @@ Every output: [Running and outputs](https://github.com/danifilho/IWGC_annotation
 ```
 setup.sh         prepares a project (environment, images, databases, configs)
 environment.yml  conda environment (Snakemake + helpers)
-common/          run.sh (copied into each module), configure.py (config editing)
+common/          run.sh (copied into each module), configure.py (config editing), detect_inputs.py (finds the inputs)
 preprocessing/   pre_processing_IWGC.py (RNA-seq trimming), pre_processing_IWGC.sb
-structural/      Snakefile, config.yaml, scripts/, containers/ (EDTA recipe), patches/
-functional/      Snakefile, config.yaml, scripts/
+structural/      Snakefile, config.yaml, inputs/ (your inputs), scripts/, containers/ (EDTA recipe), patches/
+functional/      Snakefile, config.yaml, databases/, inputs/, scripts/
 results/PhaMi/   example outputs (GFF3, TSV, BUSCO, comparisons)
 ```
 

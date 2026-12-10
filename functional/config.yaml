@@ -8,14 +8,15 @@
 # Absolute path of the functional working directory
 volume_name: /path/to/project/functional    # setup.sh fills this in
 
-# Genome FASTA in inputs/ (used by gffread to extract proteins from the GFF)
-fasta_file: genome.fasta
+# Genome FASTA in inputs/ (used by gffread to extract proteins from the GFF);
+# setup.sh and run.sh take it from the structural module
+fasta_file: ""
 
 # Structural annotation GFF3 in inputs/ (e.g. PhaMi.v3.gff3 from the structural pipeline)
-final_filtering_gff: PhaMi.v3.gff3
+final_filtering_gff: ""      # setup.sh: <SP>.v3.gff3
 
 # Species code -> output names
-species_name: PhaMi
+species_name: ""             # setup.sh: species_abbreviation of the structural module
 
 # MMseqs2 databases. The entry named 'ncbi' is REQUIRED: it provides the
 # "NCBI DESCRIPTION" column and the product names of the functional GFF.
