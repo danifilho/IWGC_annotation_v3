@@ -462,7 +462,10 @@ fi
 if $DO_F; then
   say "Functional module: $F"
   mkdir -p "$F/databases"
+  # functional only (no structural module set up here): --genome goes straight into functional/inputs/
+  if ! $DO_S && [ -n "$GENOME" ]; then place "$GENOME" "$F/inputs"; GENOME_REL=$(basename "$GENOME"); fi
   [ -n "${GENOME_REL:-}" ] || GENOME_REL=$(cfg_get "$S/config.yaml" fasta_file)
+  [ -n "$GENOME_REL" ] || warn "genome unknown: give --genome (fasta_file of functional/config.yaml is empty)"
   SET=(volume_name="$F" species_name="$SP" final_filtering_gff="$SP.v3.gff3" fasta_file="$GENOME_REL"
        mmseqs_threads="$(min 20 "$CORES")" interproscan_threads="$(min 30 "$CORES")"
        multiloc_jobs="$(min 20 "$CORES")")
@@ -539,8 +542,9 @@ if $DO_F; then
 fi
 
 # ------------------------------------------------------------------ summary
+MODS=(); $DO_S && MODS+=(structural); $DO_F && MODS+=(functional)
 say "Dry run"
-for m in structural functional; do
+for m in "${MODS[@]}"; do
   [ -d "$PROJECT/$m" ] || continue
   if (cd "$PROJECT/$m" && ./run.sh -n --quiet >"$PROJECT/tmp/dryrun_$m.log" 2>&1); then echo "$m: OK"
   elif [ $m = functional ] && [ ! -e "$PROJECT/functional/inputs/$SP.v3.gff3" ] \
@@ -552,8 +556,9 @@ if [ ${#MISSING[@]} -gt 0 ]; then
   say "Still missing"; printf ' - %s\n' "${MISSING[@]}"
 fi
 say "Next"
-for m in structural functional; do
+for m in "${MODS[@]}"; do
   [ -d "$PROJECT/$m" ] || continue
   if [ "$EXECUTOR" = slurm ]; then echo "cd $PROJECT/$m && ./submit_slurm.sh"; else echo "cd $PROJECT/$m && ./run.sh"; fi
 done
-echo "(functional after structural: it takes structural/final_outputs/$SP.v3.gff3 by itself)"
+$DO_S && $DO_F && echo "(functional after structural: it takes structural/final_outputs/$SP.v3.gff3 by itself)"
+$DO_S || ! $DO_F || echo "(functional: put the structural GFF3 in functional/inputs/$SP.v3.gff3 first)"
