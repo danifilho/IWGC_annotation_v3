@@ -36,11 +36,11 @@ usage() { sed -n '/^# OPTIONS/,/^# END/p' "$0" | sed 's/^# \{0,1\}//; /^OPTIONS$
 #   --genome FILE            unmasked genome FASTA, simple headers
 #   --proteins FILE [...]    protein FASTA of close relatives (OrthoDB Viridiplantae is added)
 #   --rnaseq-dir DIR         trimmed paired-end RNA-seq (pattern found, or --rnaseq-r1 / --rnaseq-r2
-#                            like "{lib}_R1.fq.gz"); selects predictor braker4
+#                            like "{lib}_R1.fq.gz"); with RNA-seq or Iso-Seq the predictor is braker4
 #   --isoseq FILE            Iso-Seq / PacBio FLNC reads (.bam, .fa, .fq, optionally .gz)
 #   --softmasked-genome FILE already soft-masked genome: skips EDTA
 #  Annotation: default = structural/config.yaml
-#   --predictor braker3|braker4   default: braker4 with RNA-seq, else braker3
+#   --predictor braker3|braker4   default: braker4 with RNA-seq and/or Iso-Seq, else braker3
 #   --helixer / --no-helixer      Helixer genes at loci BRAKER missed
 #   --utrs / --no-utrs            5'/3' UTRs (BRAKER4 transcripts, then Helixer)
 #   --ncrna / --no-ncrna          also write <SP>.v3.with_ncRNA.gff3: + tRNA, rRNA, Rfam ncRNA genes

@@ -6,8 +6,8 @@
 #
 # predictor: braker3  proteins (+ Iso-Seq), one braker.pl run
 # predictor: braker4  proteins + trimmed Illumina RNA-seq (HISAT2 inside
-#   BRAKER4), + Iso-Seq reads for BRAKER4's dual mode; BRAKER4 is its own
-#   Snakemake workflow, run with braker4_profile (local or SLURM).
+#   BRAKER4) and/or Iso-Seq reads (BRAKER4's IsoSeq mode; both = dual mode);
+#   BRAKER4 is its own Snakemake workflow, run with braker4_profile (local or SLURM).
 # Set up a project with setup.sh and run with run.sh (this machine, or SLURM
 # with executor: slurm): see the README.
 ############################################################################
@@ -17,8 +17,10 @@ configfile: "config.yaml"
 
 V        = config["volume_name"].rstrip("/")
 SP       = config["species_abbreviation"]
-# predictor "" = braker4 with RNA-seq (or a finished BRAKER4 run), else braker3
-PREDICTOR = config.get("predictor") or ("braker4" if config.get("rnaseq_dir") or config.get("braker4_results") else "braker3")
+# predictor "" = braker4 with RNA-seq and/or Iso-Seq (or a finished BRAKER4 run),
+# else (proteins only) braker3
+PREDICTOR = config.get("predictor") or ("braker4" if config.get("rnaseq_dir") or config.get("isoseq_reads")
+                                        or config.get("braker4_results") else "braker3")
 if not config.get("fasta_file"):
     raise ValueError("fasta_file is empty: put the genome in inputs/genome/ and run setup.sh, or set fasta_file")
 GENOME   = f"inputs/{config['fasta_file']}"
@@ -63,8 +65,8 @@ RNA_DIR = (config.get("rnaseq_dir", "") or "").rstrip("/")
 RNA_R1  = f"{RNA_DIR}/{config.get('rnaseq_r1', '{lib}_R1.fq.gz')}"
 RNA_R2  = f"{RNA_DIR}/{config.get('rnaseq_r2', '{lib}_R2.fq.gz')}"
 LIBS = sorted(config.get("rnaseq_libraries") or (glob_wildcards(RNA_R1).lib if RNA_DIR else []))
-if PREDICTOR == "braker4" and not B4_RESULTS and not LIBS:
-    raise ValueError("predictor: braker4 needs RNA-seq libraries (rnaseq_dir / rnaseq_libraries)")
+if PREDICTOR == "braker4" and not B4_RESULTS and not LIBS and not USE_ISO:
+    raise ValueError("predictor: braker4 needs RNA-seq libraries (rnaseq_dir / rnaseq_libraries) and/or isoseq_reads")
 
 # BRAKER writes a log (braker3) or a training summary (braker4) with the
 # AUGUSTUS accuracy; gene_set_stats.sh reports it.
@@ -321,8 +323,9 @@ else:
             settings=" ".join([f"SLURM_ARGS.cpus_per_task={config['braker_threads']}"] +
                               [f"{s}.{k}={v}" for s, kv in (config.get("braker4_config") or {}).items()
                                for k, v in kv.items()]),
-            r1=lambda wc, input: " ".join(os.path.abspath(f) for f in input.r1),
-            r2=lambda wc, input: " ".join(os.path.abspath(f) for f in input.r2),
+            # no RNA-seq (Iso-Seq + proteins) = BRAKER4 IsoSeq mode
+            rna=lambda wc, input: (f"--r1 {' '.join(os.path.abspath(f) for f in input.r1)} "
+                                   f"--r2 {' '.join(os.path.abspath(f) for f in input.r2)}") if LIBS else "",
             # Iso-Seq + Illumina + proteins = BRAKER4 dual mode
             isoseq=lambda wc, input: f"--isoseq {V}/{input.isoseq}" if USE_ISO else ""
         log:
@@ -333,7 +336,7 @@ else:
             python3 {V}/scripts/braker4_setup.py --outdir {V}/braker4_run --sample {SP} \
                 --genome {V}/{input.genome} --proteins {V}/{input.proteins} \
                 --busco-lineage {params.lineage} --template {params.b4}/config.ini.example \
-                --r1 {params.r1} --r2 {params.r2} {params.isoseq} --set {params.settings}
+                {params.rna} {params.isoseq} --set {params.settings}
             # puts BRAKER4's Snakemake (8.x + SLURM plugin) first on PATH
             source {params.env}
             cd {V}/braker4_run

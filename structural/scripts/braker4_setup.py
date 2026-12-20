@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
 """Write samples.csv + config.ini for one BRAKER4 run (pre-masked genome,
-proteins, paired-end RNA-seq, optional Iso-Seq reads) into OUTDIR.
+proteins, paired-end RNA-seq and/or Iso-Seq reads) into OUTDIR.
 
 samples.csv: the genome goes in both `genome` and `genome_masked`, so BRAKER4
 does not mask it again. RNA-seq pairs are joined with ':' (BRAKER4 aligns
 them with HISAT2 and names each library after its R1 file without _R1).
 Iso-Seq reads (FASTA/FASTQ) go in isoseq_fastq: with RNA-seq this is BRAKER4's
 dual mode (minimap2 inside BRAKER4; one GeneMark-ETP run with both,
-StringTie --mix of short + long reads).
+StringTie --mix of short + long reads); without RNA-seq it is BRAKER4's IsoSeq
+mode (proteins + Iso-Seq, GeneMark-ETP with the long-read StringTie assembly).
 
 config.ini: BRAKER4's config.ini.example with SECTION.key=value overrides
 (comments are not kept).
 
 Usage: braker4_setup.py --outdir D --sample SP --genome G --proteins P
          --busco-lineage L --template config.ini.example
-         --r1 a_R1.fq.gz ... --r2 a_R2.fq.gz ... [--isoseq reads.fa.gz ...]
+         [--r1 a_R1.fq.gz ... --r2 a_R2.fq.gz ...] [--isoseq reads.fa.gz ...]
          [--set SECTION.key=value ...]
 """
 import argparse, configparser, csv, os, sys
@@ -27,13 +28,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for a in ("--outdir", "--sample", "--genome", "--proteins", "--busco-lineage", "--template"):
         ap.add_argument(a, required=True)
-    ap.add_argument("--r1", nargs="+", required=True)
-    ap.add_argument("--r2", nargs="+", required=True)
+    ap.add_argument("--r1", nargs="+", default=[])
+    ap.add_argument("--r2", nargs="+", default=[])
     ap.add_argument("--isoseq", nargs="*", default=[])
     ap.add_argument("--set", nargs="*", default=[])
     a = ap.parse_args()
     if len(a.r1) != len(a.r2):
         sys.exit(f"{len(a.r1)} R1 files but {len(a.r2)} R2 files")
+    if not a.r1 and not a.isoseq:
+        sys.exit("BRAKER4 needs RNA-seq pairs (--r1/--r2) and/or Iso-Seq reads (--isoseq)")
 
     row = dict.fromkeys(COLUMNS, "")
     row.update(sample_name=a.sample, genome=a.genome, genome_masked=a.genome,

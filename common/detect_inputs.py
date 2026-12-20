@@ -285,13 +285,14 @@ def main():
     pred = a.predictor or cfg.get("predictor") or ""
     pred_how = "option" if a.predictor else ("config.yaml" if pred else "")
     if not pred:
-        pred = "braker4" if (rdir or cfg.get("braker4_results")) else "braker3"
-        pred_how = "RNA-seq found" if rdir else "no RNA-seq"
+        pred = "braker4" if (rdir or iso or cfg.get("braker4_results")) else "braker3"
+        pred_how = "RNA-seq found" if rdir else ("Iso-Seq found" if iso else "proteins only")
     if pred not in ("braker3", "braker4"):
         F.errors.append(f"predictor must be braker3 or braker4, not {pred!r}")
-    if pred == "braker4" and not rdir and not cfg.get("braker4_results"):
-        F.errors.append("predictor braker4 needs trimmed RNA-seq (structural/inputs/rnaseq/ or rnaseq_dir)")
-    rows.append(("Predictor", pred + (" (dual mode: + Iso-Seq)" if pred == "braker4" and iso else ""), pred_how))
+    if pred == "braker4" and not rdir and not iso and not cfg.get("braker4_results"):
+        F.errors.append("predictor braker4 needs trimmed RNA-seq (structural/inputs/rnaseq/ or rnaseq_dir) and/or Iso-Seq reads")
+    mode = (" (dual mode: RNA-seq + Iso-Seq)" if rdir and iso else " (IsoSeq mode: Iso-Seq + proteins)" if iso else "") if pred == "braker4" else ""
+    rows.append(("Predictor", pred + mode, pred_how))
 
     # options: setup.sh flags override config.yaml
     flags = dict(o.split("=", 1) for o in a.opt)

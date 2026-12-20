@@ -19,9 +19,10 @@ species_abbreviation: ""
 
 # Gene predictor:
 #   braker3  proteins (+ Iso-Seq reads), one braker.pl run
-#   braker4  proteins + trimmed Illumina RNA-seq, BRAKER4 Snakemake workflow
-#            (on this machine or SLURM, braker4_profile); see the BRAKER4 section below
-#   ""       braker4 when there is RNA-seq, else braker3
+#   braker4  proteins + trimmed Illumina RNA-seq and/or Iso-Seq reads, BRAKER4
+#            Snakemake workflow (on this machine or SLURM, braker4_profile); see the
+#            BRAKER4 section below. Iso-Seq only = BRAKER4 IsoSeq mode, both = dual mode
+#   ""       braker4 when there is RNA-seq or Iso-Seq, else (proteins only) braker3
 predictor: ""
 
 # Extra host directories bound into every container, e.g. where symlinks in
@@ -59,7 +60,8 @@ protein_files: []
 # Iso-Seq / PacBio long reads in inputs/: FLNC or HiFi READS (not collapsed
 # transcripts). Accepted: .bam (e.g. isoseq refine *.flnc.bam), .fasta/.fa,
 # .fastq/.fq (optionally .gz). Leave empty ("") for protein-only BRAKER3 (EP
-# mode) or Illumina-only BRAKER4 (ETP). braker4 + RNA-seq + Iso-Seq = dual mode.
+# mode) or Illumina-only BRAKER4 (ETP). braker4 + Iso-Seq = IsoSeq mode,
+# braker4 + RNA-seq + Iso-Seq = dual mode.
 # setup.sh: the file in inputs/isoseq/.
 isoseq_reads: ""
 
