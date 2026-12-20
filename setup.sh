@@ -413,7 +413,10 @@ if $DO_S; then
       conda create -y -q -p "$B4ENV" -c conda-forge python=3.11 pip >/dev/null
       # no PYTHONPATH/PYTHONHOME: a cluster's Python module would make pip touch its packages
       env -u PYTHONPATH -u PYTHONHOME PYTHONNOUSERSITE=1 PIP_CONFIG_FILE=/dev/null PIP_KEYRING_PROVIDER=disabled \
-        "$B4ENV/bin/pip" install -q snakemake==8.18.2 snakemake-executor-plugin-slurm==2.6.0 pandas
+        "$B4ENV/bin/pip" install -q snakemake==8.18.2 snakemake-executor-plugin-slurm==2.6.0 \
+          snakemake-executor-plugin-slurm-jobstep==0.6.1 snakemake-interface-common==1.24.0 \
+          snakemake-interface-executor-plugins==9.4.0 pandas
+      # all pinned: slurm-jobstep 0.6.2 (2026-12) needs a newer Snakemake than 8.18.2
     fi
     cat > "$T/braker4_env.sh" <<EOF
 # BRAKER4's Snakemake 8 (sourced by the structural braker rule)
