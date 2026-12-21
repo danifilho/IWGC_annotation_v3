@@ -340,11 +340,12 @@ else:
             # puts BRAKER4's Snakemake (8.x + SLURM plugin) first on PATH
             source {params.env}
             cd {V}/braker4_run
+            # --rerun-incomplete: a stopped run leaves incomplete files, which would block the resume
             # greedy: with the ILP scheduler (picked when cbc is on PATH, e.g. from
             # this env) BRAKER4's Snakemake imports stopit, which needs pkg_resources
             BRAKER4_CONFIG={V}/braker4_run/config.ini snakemake -s {params.b4}/Snakefile \
                 --workflow-profile {params.profile} --scheduler greedy \
-                --jobs {params.jobs} --max-threads {config[braker_threads]} \
+                --jobs {params.jobs} --max-threads {config[braker_threads]} --rerun-incomplete \
                 {params.extra} > {V}/{log} 2>&1
             R={V}/braker4_run/output/{SP}/results
             gunzip -c $R/braker.gtf.gz > {V}/{output.gtf}
