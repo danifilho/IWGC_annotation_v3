@@ -430,6 +430,8 @@ EOF
       cat > "$T/braker4_profile/config.yaml" <<EOF
 executor: slurm
 jobs: 20
+# without cores, Snakemake caps every job's threads at the CPUs of the job it runs in (2)
+cores: $CORES
 max-threads: $(min 48 "$CORES")
 use-singularity: true
 singularity-prefix: $T/singularity_images
