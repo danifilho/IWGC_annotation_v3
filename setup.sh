@@ -233,8 +233,6 @@ ${ACCOUNT:+  slurm_account: "$ACCOUNT"
 set-resources:
   busco:
     mem_mb: 64000
-  edta:
-    mem_mb: 46000
   minimap2:
     mem_mb: 64000
   ncrna_cmscan:

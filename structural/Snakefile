@@ -118,10 +118,16 @@ rule edta:
         lib=f"edta_outputs/{GENOME_NAME}.mod.EDTA.TElib.fa",
         summary=f"edta_outputs/{GENOME_NAME}.mod.EDTA.TEanno.sum"
     threads: config.get("edta_threads", 8)
+    resources:
+        # HelitronScanner's memory grows with threads: 46 GB was too little for
+        # a 1.25 Gb genome on 32 threads (edta_mem_mb overrides)
+        mem_mb=lambda wc, threads: config.get("edta_mem_mb") or max(46000, 4000 * threads)
     params:
         species=config.get("edta_species", "others"),
         cds=lambda wc, input: f"--cds {V}/{input.cds}" if input.cds else "",
         sensitive=config.get("edta_sensitive", 0),
+        # 0: a rerun reuses the LTR/TIR/Helitron steps that already finished
+        overwrite=config.get("edta_overwrite", 0),
         extra=config.get("edta_extra", "") or ""
     singularity:
         "images/EDTA.sif"
@@ -134,7 +140,7 @@ rule edta:
         # --anno 1: whole-genome TE annotation (TEanno.gff3); --evaluate 0: the
         # consistency check is slow and does not change the annotation
         EDTA.pl --genome {V}/{input.genome} --species {params.species} --step all {params.cds} \
-            --anno 1 --evaluate 0 --sensitive {params.sensitive} --overwrite 1 \
+            --anno 1 --evaluate 0 --sensitive {params.sensitive} --overwrite {params.overwrite} \
             --threads {threads} {params.extra} > {V}/{log} 2>&1
         grep -E "total TE:|masked:" {V}/{log} || true
         """
@@ -297,6 +303,17 @@ elif B4_RESULTS:
             """
 
 else:
+    GENOME_LOADING_RULES = ["normalize_cds", "extract_final_sequences", "get_longest_isoform"]
+
+    def braker4_extra(genome_bytes):
+        mem = max(8000, 4 * genome_bytes // 1000000)
+        auto = " ".join(f"{r}:mem_mb={mem}" for r in GENOME_LOADING_RULES)
+        extra = config.get("braker4_extra_args", "") or ""
+        # one --set-resources flag: user entries come after, so they win
+        if "--set-resources" in extra:
+            return extra.replace("--set-resources", f"--set-resources {auto}", 1)
+        return f"--set-resources {auto} {extra}".strip()
+
     localrules: braker
     rule braker:
         # BRAKER4 is its own Snakemake workflow (one container per tool): this
@@ -317,7 +334,9 @@ else:
             env=config.get("braker4_env", ""),
             profile=config.get("braker4_profile", ""),
             jobs=config.get("braker4_jobs", 2),
-            extra=config.get("braker4_extra_args", "") or "",
+            # BRAKER4 gives its 1-thread rules mem_of_node / cpus_per_task (3.75 GB
+            # with the defaults); the ones that load the whole genome get 4x its size
+            extra=lambda wc, input: braker4_extra(os.path.getsize(input.genome)),
             lineage=os.path.basename(config["busco_lineage"].rstrip("/")),
             # cpus_per_task follows braker_threads; braker4_config overrides the rest
             settings=" ".join([f"SLURM_ARGS.cpus_per_task={config['braker_threads']}"] +

@@ -78,6 +78,8 @@ rnaseq_libraries: []
 
 # ---------------------------------------------------------------- resources
 edta_threads: 8                # A. palmeri (384 Mb): ~16 h, 21 GB RAM on 8 threads
+edta_mem_mb: ""                # empty: max(46 GB, 4 GB x edta_threads)
+edta_overwrite: 0              # 0: a rerun resumes EDTA from its last finished step
 minimap2_threads: 32
 minimap2_index_batch: 16G      # -I: must exceed genome size so it is indexed in one batch
 braker_threads: 48             # BRAKER warns GeneMark may die above 48
