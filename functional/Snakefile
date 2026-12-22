@@ -255,8 +255,9 @@ rule hmmer:
         """
 
 # SignalP 5.0b is optional (signalp: true): its licence does not allow us to
-# distribute it, so it runs only where the user has a copy (images/signalp.sif).
-# TargetP 2.0 also predicts signal peptides (class SP).
+# distribute it, so it runs only where the user has a copy (tools/signalp-5.0b/).
+# TargetP 2.0 also predicts signal peptides (class SP). Both are ready-made Linux
+# programs: they run from tools/ inside a public Debian image (images/debian.sif).
 def switch(key, default):
     return str(config.get(key, default)).lower() in ("true", "1", "yes")
 RUN_SIGNALP = switch("signalp", False)
@@ -271,9 +272,10 @@ rule signalp:
         volume_name=config['volume_name']
     threads: config.get("signalp_threads", 8)
     singularity:
-        "images/signalp.sif"
+        "images/debian.sif"
     shell:
         """
+        export PATH={params.volume_name}/tools/signalp-5.0b/bin:$PATH    # by name: with a path it does not find its models
         cd sigtarp_outputs
         signalp -fasta {params.volume_name}/{input.aa} -org euk -format short -gff3
         """
@@ -288,13 +290,15 @@ rule targetp:
     output:
         "sigtarp_outputs/{species_name}_summary.targetp2"
     params:
+        volume_name=config['volume_name'],
         parts="sigtarp_outputs/{species_name}_targetp_parts"
     threads: config.get("targetp_threads", 32)
     singularity:
-        "images/targetp.sif"
+        "images/debian.sif"
     shell:
         r"""
         set -euo pipefail
+        export PATH={params.volume_name}/tools/targetp-2.0/bin:$PATH
         D=$PWD/{params.parts}
         rm -rf "$D"; mkdir -p "$D"
         N=$(grep -c '^>' {input.aa})

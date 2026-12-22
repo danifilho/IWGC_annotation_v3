@@ -80,8 +80,10 @@ ODB=12; IWGC_DB=""; DB_FROM=""; EXECUTOR=""; CORES=""; ACCOUNT=""; PARTITION="";
 ENV_NAME=iwgc; IMAGES_FROM=""; SIGNALP_DIR=""; SIGNALP=true; TARGETP=true; SKIP_DL=false; MODULES="structural,functional"; CHECK=false; YES=false
 # lab copy of the IWGC functional databases, used when --iwgc-db is not given
 IWGC_DB_DEFAULTS=(/mnt/ufs18/rs-028/Weed_lab/software/IWGC_functional_databases)
-# lab copy of the SignalP image (for the lab only: DTU licence)
-SIGNALP_IMAGE_DEFAULTS=(/mnt/ufs18/rs-028/Weed_lab/software/IWGC_images/{signalp,sigtarp}.sif)
+# lab copy of SignalP 5.0b (for the lab only: DTU licence): a folder with signalp-5.0b/, or an
+# image that has it in /external/
+SIGNALP_DEFAULTS=(/mnt/ufs18/rs-028/Weed_lab/software/IWGC_tools)
+SIGNALP_IMAGE_DEFAULTS=(/mnt/ufs18/rs-028/Weed_lab/software/IWGC_images/sigtarp.sif)
 # TargetP 2.0 for Linux as published by its authors (github.com/JJAlmagro/TargetP-2.0)
 TARGETP_URL=https://media.githubusercontent.com/media/JJAlmagro/TargetP-2.0/master/targetp-2.0.Linux/targetp-2.0.Linux.tar.gz
 TARGETP_SHA256=e3767a5b674233be6d19b7f8f67826c096ccdec16d607329a6eb758055142cfe
@@ -211,14 +213,15 @@ build() {  # build MODULE_DIR FILE RECIPE: build an image from a recipe of this 
      || $SING build --fakeroot --ignore-fakeroot-command "$f" "$(basename "$3")" >>"$PROJECT/tmp/build_$2.log" 2>&1; }) \
     || { rm -f "$f"; warn "could not build $2 here (log: $PROJECT/tmp/build_$2.log): build it where '$SING build --fakeroot' works and copy it to $1/images/"; }
 }
-build_from() {  # build_from MODULE_DIR FILE RECIPE NAME SOURCE: SOURCE (folder or .tar.gz) goes into the image as external/NAME
-  local b=$PROJECT/tmp/build_$4
-  rm -rf "$b"; mkdir -p "$b/external/$4"
-  if [ -d "$5" ]; then cp -r "$5/." "$b/external/$4/"
-  else tar -xzf "$5" -C "$b/external/$4" --strip-components=1 || { warn "could not unpack $5"; return 0; }; fi
-  cp "$REPO/functional/containers/$3" "$b/"
-  build "$1" "$2" "$b/$3"
-  rm -rf "$b"
+tool() {  # tool MODULE_DIR NAME SOURCE: SOURCE (folder, .tar.gz, or image with /external/NAME) -> MODULE_DIR/tools/NAME
+  local d="$1/tools/$2" ok=true
+  rm -rf "$d.part"; mkdir -p "$d.part"
+  if [ -d "$3" ]; then cp -r "$3/." "$d.part/" || ok=false
+  elif [[ "$3" == *.sif ]]; then $SING exec -B "$1" "$3" cp -r "/external/$2/." "$d.part/" || ok=false
+  else tar -xzf "$3" -C "$d.part" --strip-components=1 || ok=false; fi
+  chmod -R u+rwX,go+rX "$d.part"
+  if $ok && [ -f "$d.part/bin/${2%%-*}" ]; then rm -rf "$d"; mv "$d.part" "$d"
+  else rm -rf "$d.part"; warn "could not take $2 from $3"; fi
 }
 run_settings() {  # run_settings MODULE_DIR
   cat > "$1/run_settings.sh" <<EOF
@@ -306,19 +309,16 @@ IWGC_HAVE=false
 if [ -z "$IWGC_DB" ] && ! $IWGC_HAVE; then
   for d in "${IWGC_DB_DEFAULTS[@]}"; do [ -s "$d/current/GenomesDatabase.v1.fixed.prot" ] && { IWGC_DB=$d; break; }; done
 fi
-# SignalP (optional): an image already in the project, --signalp, --images-from,
-# functional/inputs/signalp/, the lab image; else the pipeline runs without it
+# SignalP (optional): already in the project, --signalp, functional/inputs/signalp/,
+# the lab copy; else the pipeline runs without it
 SIGNALP_IMG=""
-if $SIGNALP; then
-  if [ -e "$F/images/signalp.sif" ]; then SIGNALP_IMG=$F/images/signalp.sif
-  elif [ -n "$SIGNALP_DIR" ]; then
-    ls -d "$SIGNALP_DIR"/signalp-5.0b* >/dev/null 2>&1 || { echo "ERROR: --signalp: no signalp-5.0b/ or signalp-5.0b*.tar.gz in $SIGNALP_DIR" >&2; exit 1; }
+has_signalp() { ls -d "$1"/signalp-5.0b* >/dev/null 2>&1; }
+if $SIGNALP && [ ! -x "$F/tools/signalp-5.0b/bin/signalp" ]; then
+  if [ -n "$SIGNALP_DIR" ]; then
+    has_signalp "$SIGNALP_DIR" || { echo "ERROR: --signalp: no signalp-5.0b/ or signalp-5.0b*.tar.gz in $SIGNALP_DIR" >&2; exit 1; }
   else
-    for i in ${IMAGES_FROM:+"$IMAGES_FROM/signalp.sif"} ${IMAGES_FROM:+"$IMAGES_FROM/sigtarp.sif"}; do
-      [ -z "$SIGNALP_IMG" ] && [ -r "$i" ] && SIGNALP_IMG=$i
-    done
-    if [ -z "$SIGNALP_IMG" ] && ls -d "$F/inputs/signalp"/signalp-5.0b* >/dev/null 2>&1; then SIGNALP_DIR=$F/inputs/signalp
-    elif [ -z "$SIGNALP_IMG" ]; then
+    for d in "$F/inputs/signalp" "${SIGNALP_DEFAULTS[@]}"; do [ -z "$SIGNALP_DIR" ] && has_signalp "$d" && SIGNALP_DIR=$d; done
+    if [ -z "$SIGNALP_DIR" ]; then
       for i in "${SIGNALP_IMAGE_DEFAULTS[@]}"; do [ -z "$SIGNALP_IMG" ] && [ -r "$i" ] && SIGNALP_IMG=$i; done
     fi
     [ -n "$SIGNALP_IMG$SIGNALP_DIR" ] || SIGNALP=false
@@ -340,8 +340,8 @@ if $DO_F; then
   else row "IWGC databases" "not found: put current/ and herb_res_prots/ in functional/databases/ or give --iwgc-db"; fi
   if $TARGETP; then row "TargetP 2.0" "yes (non-commercial use only)"; else row "TargetP 2.0" "off"; fi
   if ! $SIGNALP; then row "SignalP 5.0b" "off (optional: put your copy in functional/inputs/signalp/ or give --signalp)"
-  elif [ -n "$SIGNALP_IMG" ]; then row "SignalP 5.0b" "$SIGNALP_IMG"
-  else row "SignalP 5.0b" "$SIGNALP_DIR  -> built into images/signalp.sif"; fi
+  elif [ -n "$SIGNALP_IMG$SIGNALP_DIR" ]; then row "SignalP 5.0b" "$SIGNALP_IMG$SIGNALP_DIR  -> functional/tools/"
+  else row "SignalP 5.0b" "functional/tools/signalp-5.0b"; fi
 fi
 if [ "$EXECUTOR" = slurm ]; then row "Machine" "SLURM, account ${ACCOUNT:-cluster default}, partition ${PARTITION:-cluster default}"
 else row "Machine" "this machine, $CORES cores"; fi
@@ -527,32 +527,27 @@ if $DO_F; then
   pull "$F" hmmer3.sif   docker://quay.io/biocontainers/hmmer:3.3--he1b5a44_0@sha256:af0e8cc56d080e9cc6ce877f5bca8df5c3fb6b479242999f3c04be6cf959f831
   pull "$F" samtools.sif docker://quay.io/biocontainers/samtools:1.19.2--h50ea8bc_1@sha256:9cd15e719101ae8808e4c3f152cca2bf06f9e1ad8551ed43c1e626cb6afdaa02
   build "$F" multiloc2_v3.img "$REPO/functional/containers/multiloc2.def"
+  # TargetP and SignalP are ready-made Linux programs: they run from functional/tools/ in a public Debian image
+  if $TARGETP || $SIGNALP; then pull "$F" debian.sif docker://biocorecrg/debian-perlbrew:buster@sha256:bf58be6f2f185a10ce446c9a8a37289ae23018d027b2fd73c52e1566d2664bbb; fi
   # TargetP 2.0: the authors' Linux program (or a targetp-2.0*.tar.gz in inputs/targetp/)
-  if $TARGETP; then
-    if [ -e "$F/images/targetp.sif" ] || $SKIP_DL || { [ -n "$IMAGES_FROM" ] && [ -e "$IMAGES_FROM/targetp.sif" ]; }; then
-      build "$F" targetp.sif "$REPO/functional/containers/targetp.def"
-    else
-      TGZ=$(ls "$F"/inputs/targetp/targetp-2.0*.tar.gz 2>/dev/null | head -1 || true)
-      if [ -z "$TGZ" ]; then
-        TGZ=$PROJECT/tmp/targetp-2.0.Linux.tar.gz
-        if ! echo "$TARGETP_SHA256  $TGZ" | sha256sum -c --status 2>/dev/null; then
-          echo "downloading TargetP 2.0 (557 MB)"
-          fetch "$TARGETP_URL" "$TGZ" || true
-        fi
-        echo "$TARGETP_SHA256  $TGZ" | sha256sum -c --status 2>/dev/null \
-          || { rm -f "$TGZ" "$TGZ.part"; TGZ=""; warn "could not download TargetP 2.0 from its authors' repository (or its sha256 is wrong): run setup.sh again, or put targetp-2.0*.tar.gz in $F/inputs/targetp/"; }
-      fi
-      if [ -n "$TGZ" ]; then build_from "$F" targetp.sif targetp.def targetp-2.0 "$TGZ"; fi
+  if $TARGETP && [ ! -x "$F/tools/targetp-2.0/bin/targetp" ]; then
+    TGZ=$(ls "$F"/inputs/targetp/targetp-2.0*.tar.gz 2>/dev/null | head -1 || true)
+    if [ -z "$TGZ" ] && $SKIP_DL; then warn "TargetP 2.0 missing: $F/tools/targetp-2.0"
+    elif [ -z "$TGZ" ]; then
+      TGZ=$PROJECT/tmp/targetp-2.0.Linux.tar.gz
+      echo "downloading TargetP 2.0 (557 MB)"
+      fetch "$TARGETP_URL" "$TGZ" || true
+      echo "$TARGETP_SHA256  $TGZ" | sha256sum -c --status 2>/dev/null \
+        || { rm -f "$TGZ" "$TGZ.part"; TGZ=""; warn "could not download TargetP 2.0 from its authors' repository (or its sha256 is wrong): run setup.sh again, or put targetp-2.0*.tar.gz in $F/inputs/targetp/"; }
     fi
+    [ -z "$TGZ" ] || tool "$F" targetp-2.0 "$TGZ"
+    rm -f "$PROJECT/tmp/targetp-2.0.Linux.tar.gz"
   fi
   # SignalP 5.0b: only from a copy that the user has (DTU licence)
-  if $SIGNALP && [ ! -e "$F/images/signalp.sif" ]; then
-    if [ -n "$SIGNALP_IMG" ]; then mkdir -p "$F/images"; ln -sfn "$(abspath "$SIGNALP_IMG")" "$F/images/signalp.sif"
-    else
-      X=$SIGNALP_DIR/signalp-5.0b
-      [ -d "$X" ] || X=$(ls "$SIGNALP_DIR"/signalp-5.0b*.tar.gz | head -1)
-      build_from "$F" signalp.sif signalp.def signalp-5.0b "$X"
-    fi
+  if $SIGNALP && [ ! -x "$F/tools/signalp-5.0b/bin/signalp" ]; then
+    if [ -n "$SIGNALP_IMG" ]; then tool "$F" signalp-5.0b "$SIGNALP_IMG"
+    elif [ -d "$SIGNALP_DIR/signalp-5.0b" ]; then tool "$F" signalp-5.0b "$SIGNALP_DIR/signalp-5.0b"
+    else tool "$F" signalp-5.0b "$(ls "$SIGNALP_DIR"/signalp-5.0b*.tar.gz | head -1)"; fi
   fi
   SET+=(targetp=$TARGETP signalp=$SIGNALP targetp_threads="$(min 32 "$CORES")" signalp_threads="$(min 8 "$CORES")")
 

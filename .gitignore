@@ -32,3 +32,4 @@ tmp/
 /functional/*_output/
 /functional/*_outputs/
 /tools/
+/functional/tools/

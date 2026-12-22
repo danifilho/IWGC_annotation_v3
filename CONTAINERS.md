@@ -4,6 +4,7 @@ Public images are pulled from their original source by `setup.sh`, fixed by dige
 
 | Image | Version (tag) | Used for | Digest |
 |---|---|---|---|
+| `biocorecrg/debian-perlbrew` | buster | TargetP, SignalP | `sha256:bf58be6f2f185a10ce446c9a8a37289ae23018d027b2fd73c52e1566d2664bbb` |
 | `ezlabgva/busco` | v5.8.2_cv1 | BUSCO (OrthoDB 10 lineages) | `sha256:b5d9debf1cda84c9f388a36e14a8553a7750ec2c2efaca41778e431600be1629` |
 | `ezlabgva/busco` | v6.1.0_cv2 | BUSCO (OrthoDB 12 lineages) | `sha256:d0d71a43ef4694b44cd5b9a20a9aa93e950bbe8355729c7f442219bf1b091017` |
 | `gglyptodon/helixer-docker` | helixer_v0.3.7_cuda_12.2.2-cudnn8_1 | Helixer (optional) | `sha256:ed798e8470876a7ed237c3727bd5df40acd602ceadcb3a9c4e0bfecfca5e648e` |
@@ -24,6 +25,13 @@ Public images are pulled from their original source by `setup.sh`, fixed by dige
 | `teambraker/braker3` | isoseq | BRAKER3 with Iso-Seq | `sha256:e2d0bd1f4cc721198136cec50177076263e3f502b9ea64d728813e32c80bbeb8` |
 | `teambraker/braker3` | v3.1.1 | BRAKER3; TSEBRA and UTR steps | `sha256:b85b1358f2f2f5003a60ee897c77f5db251f4d66bdb531b78581b060fe7e4c74` |
 
+`biocorecrg/debian-perlbrew` is a plain Debian with Perl. TargetP and SignalP are ready-made Linux programs, not images: they run inside it from `functional/tools/`.
+
+| Program | Source |
+|---|---|
+| TargetP 2.0 | downloaded from its [authors' repository](https://github.com/JJAlmagro/TargetP-2.0), checked by `sha256:e3767a5b674233be6d19b7f8f67826c096ccdec16d607329a6eb758055142cfe` |
+| SignalP 5.0b (optional) | your own copy; it may not be shared |
+
 ## Built by `setup.sh` on your machine
 
 No ready image does the job, so these come from a recipe in this repository on top of a public base image, also fixed by digest.
@@ -32,8 +40,6 @@ No ready image does the job, so these come from a recipe in this repository on t
 |---|---|---|
 | `EDTA.sif` (EDTA 1.9.6) | `structural/containers/EDTA_1.9.6.def` | the public Biocontainers image plus GNU grep, sed, gawk and findutils: EDTA fails with the grep of that image |
 | `multiloc2_v3.img` (MultiLoc2) | `functional/containers/multiloc2.def` | MultiLoc2 from [NDHall/MultiLoc2-1](https://github.com/NDHall/MultiLoc2-1), commit `9e03855`, with LIBSVM 3.24 and BLAST+ 2.9.0 |
-| `targetp.sif` (TargetP 2.0) | `functional/containers/targetp.def` | the program is downloaded from its [authors' repository](https://github.com/JJAlmagro/TargetP-2.0) and checked: `sha256:e3767a5b674233be6d19b7f8f67826c096ccdec16d607329a6eb758055142cfe` |
-| `signalp.sif` (SignalP 5.0b, optional) | `functional/containers/signalp.def` | built only from your own copy; the image may not be shared |
 
 ## BRAKER4
 
