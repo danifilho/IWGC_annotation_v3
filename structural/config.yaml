@@ -78,7 +78,7 @@ rnaseq_libraries: []
 
 # ---------------------------------------------------------------- resources
 edta_threads: 8                # A. palmeri (384 Mb): ~16 h, 21 GB RAM on 8 threads
-edta_mem_mb: ""                # empty: max(46 GB, 4 GB x edta_threads)
+edta_mem_mb: ""                # empty: edta_threads x (2 GB + 5.3 GB per Gb of genome), at least 46 GB
 edta_overwrite: 0              # 0: a rerun resumes EDTA from its last finished step
 minimap2_threads: 32
 minimap2_index_batch: 16G      # -I: must exceed genome size so it is indexed in one batch

@@ -119,10 +119,11 @@ rule edta:
         summary=f"edta_outputs/{GENOME_NAME}.mod.EDTA.TEanno.sum"
     threads: config.get("edta_threads", 8)
     resources:
-        # HelitronScanner's memory grows with threads: 46 GB was too little for
-        # a 1.25 Gb genome on 32 threads (edta_mem_mb overrides)
-        # (from edta_threads, not {threads}: Snakemake caps that to local cores in a dry run)
-        mem_mb=config.get("edta_mem_mb") or max(46000, 4000 * int(config.get("edta_threads", 8)))
+        # The Helitron flank filter runs one blastn per thread, and a (TA)n flank
+        # takes ~5.3 GB per Gb of genome (6.6 GB measured on 1.25 Gb), plus ~2 GB
+        # per thread for the hits kept in Perl (edta_mem_mb overrides)
+        mem_mb=lambda wc, input: config.get("edta_mem_mb") or max(46000, int(
+            int(config.get("edta_threads", 8)) * (2000 + 5300 * os.path.getsize(input.genome) / 1e9)))
     params:
         species=config.get("edta_species", "others"),
         cds=lambda wc, input: f"--cds {V}/{input.cds}" if input.cds else "",
