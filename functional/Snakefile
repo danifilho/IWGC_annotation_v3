@@ -298,7 +298,7 @@ rule targetp:
     shell:
         r"""
         set -euo pipefail
-        export PATH={params.volume_name}/tools/targetp-2.0/bin:$PATH
+        TARGETP={params.volume_name}/tools/targetp-2.0/bin/targetp    # full path: by name it does not find its models
         D=$PWD/{params.parts}
         rm -rf "$D"; mkdir -p "$D"
         N=$(grep -c '^>' {input.aa})
@@ -309,7 +309,7 @@ rule targetp:
         pids=()
         for fa in "$D"/part_*.fa; do
           w=${{fa%.fa}}; mkdir -p "$w/tmp"
-          (cd "$w" && exec targetp -fasta "$fa" -org pl -format short -prefix out -tmp "$w/tmp") > "$w/log" 2>&1 &
+          (cd "$w" && exec "$TARGETP" -fasta "$fa" -org pl -format short -prefix out -tmp "$w/tmp") > "$w/log" 2>&1 &
           pids+=("$!")
         done
         for pid in "${{pids[@]}}"; do
