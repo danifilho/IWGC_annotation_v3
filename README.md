@@ -6,7 +6,7 @@ Structural and functional genome annotation for the **International Weed Genomic
 |---|---|---|
 | **Pre-processing** (`pre_processing_IWGC.py`, BRAKER4 only) | trim Illumina RNA-seq: FastQC → fastp → FastQC → MultiQC | trimmed read pairs, QC reports |
 | **Structural** | **EDTA** TE annotation → bedtools soft-mask → **BRAKER4** with proteins + trimmed **Illumina RNA-seq** and/or **PacBio Iso-Seq** reads (IsoSeq mode, or dual mode with both); BRAKER3 for proteins only (or with `--predictor braker3`) → optional **Helixer** genes at loci BRAKER missed → GFF3 with IWGC gene IDs (+ optional UTRs) → BUSCO; optional ncRNA genes (tRNAscan-SE, barrnap, Infernal/Rfam, FEELnc) in a second GFF3 | `<SP>.v3.gff3`, proteins, CDS, BUSCO (+ `<SP>.v3.with_ncRNA.gff3`) |
-| **Functional** | MMseqs2 (NCBI, UniRef50, herbicide resistance), InterProScan, Pfam, SignalP/TargetP, MultiLoc2 | `functional_annotation.tsv`, IWGC-format `<SP>.functional.gff3` |
+| **Functional** | MMseqs2 (NCBI, UniRef50, herbicide resistance), InterProScan, Pfam, TargetP, MultiLoc2, optional SignalP | `functional_annotation.tsv`, IWGC-format `<SP>.functional.gff3` |
 
 On *Phalaris minor* (4.9 Gb, allotetraploid), BRAKER3 reached the same BUSCO completeness as the earlier MAKER pipeline (**95.9 % vs 96.1 %**) in **~11 h instead of ~5 days**.
 
@@ -40,7 +40,7 @@ cd MySp_v3
 | `structural/inputs/isoseq/` | Iso-Seq FLNC reads (one file) |
 | `structural/inputs/softmasked/` | optional: a soft-masked genome, so EDTA is skipped |
 | `functional/databases/` | the two IWGC databases, `current/` and `herb_res_prots/` (lab members: they are taken from `Weed_lab/software/IWGC_functional_databases/` when missing) |
-| `functional/inputs/signalp_targetp/` | SignalP 5.0b and TargetP 2.0 for Linux (DTU licence) |
+| `functional/inputs/signalp/` | optional: your own copy of SignalP 5.0b for Linux ([why](#licences-of-the-tools)) |
 
 Or leave a folder empty and write the path in `structural/config.yaml` (`fasta_file`, `protein_files`, `rnaseq_dir`, `isoseq_reads`, `softmasked_genome`; absolute, or relative to `inputs/`).
 
@@ -63,7 +63,7 @@ Continue (download what is missing, write the configs)? [Y/n]
 
 If an input is missing or unclear (no genome, two genome files, no species code), it says what to put where and stops. `./setup.sh --check` only shows what it found. Then it:
 - creates the conda environment `iwgc` (`environment.yml`);
-- pulls the container images; EDTA is built from `structural/containers/EDTA_1.9.6.def`, which needs `--fakeroot`;
+- pulls the container images, each fixed by its sha256 digest ([CONTAINERS.md](CONTAINERS.md)); EDTA, MultiLoc2 and TargetP are built from the recipes in `*/containers/`, which needs `--fakeroot`;
 - downloads OrthoDB Viridiplantae, the BUSCO lineage, the Helixer model, Rfam (`ncrna`), UniRef50, Pfam-A and the InterProScan data (large);
 - for BRAKER4, installs its workflow and environment;
 - writes both `config.yaml` files and the run scripts for this machine (SLURM when `sbatch` is there);
@@ -100,7 +100,7 @@ NCBI GeneIDs (the `Dbxref` of the functional GFF3) are filled by the `ncbi_genei
 | `structural/final_outputs/<SP>.v3.with_ncRNA.gff3` | (`ncrna: true`) the same genes + ncRNA genes (`ncRNA_gene` → `tRNA`, `rRNA`, `snoRNA`, ... → `exon`; IDs with `n`, e.g. `MySpChr01n000010`); counts in `<SP>.v3.ncRNA_summary.tsv` |
 | `structural/final_outputs/<SP>.v3.{proteins,cds,longest.proteins}.fa` | sequences |
 | `structural/busco_outputs/<SP>.v3.busco_summary.txt` | BUSCO |
-| `functional/functional_outputs/functional_annotation.tsv` | one row per protein: position, NCBI / UniRef50 / herbicide-resistance hits, InterPro, GO, Pfam, SignalP/TargetP, MultiLoc2 |
+| `functional/functional_outputs/functional_annotation.tsv` | one row per protein: position, NCBI / UniRef50 / herbicide-resistance hits, InterPro, GO, Pfam, SignalP (`not run` without a copy of it), TargetP, MultiLoc2 |
 | `functional/functional_outputs/<SP>.functional.gff3` | **release GFF3**: structure + `Dbxref`, `Ontology_term`, `Note` per gene ([format](https://github.com/danifilho/IWGC_annotation_v3/wiki/Functional-GFF3)) |
 
 Every output: [Running and outputs](https://github.com/danifilho/IWGC_annotation_v3/wiki/Running-and-Outputs). Example results for *P. minor*: [`results/PhaMi/`](results/PhaMi/).
@@ -108,14 +108,25 @@ Every output: [Running and outputs](https://github.com/danifilho/IWGC_annotation
 ## 5. Repository layout
 
 ```
+CONTAINERS.md    every container image, with version and digest
 setup.sh         prepares a project (environment, images, databases, configs)
 environment.yml  conda environment (Snakemake + helpers)
 common/          run.sh (copied into each module), configure.py (config editing), detect_inputs.py (finds the inputs)
 preprocessing/   pre_processing_IWGC.py (RNA-seq trimming), pre_processing_IWGC.sb
 structural/      Snakefile, config.yaml, inputs/ (your inputs), scripts/, containers/ (EDTA recipe), patches/
-functional/      Snakefile, config.yaml, databases/, inputs/, scripts/
+functional/      Snakefile, config.yaml, databases/, inputs/, scripts/, containers/ (MultiLoc2, TargetP, SignalP recipes)
 results/PhaMi/   example outputs (GFF3, TSV, BUSCO, comparisons)
 ```
+
+## Licences of the tools
+
+The pipeline runs tools of other groups, and some limit how they may be used. Please check that your use is allowed:
+
+| Tool | What to know |
+|---|---|
+| **GeneMark** (inside the BRAKER images) | free for academic, non-profit and U.S. government users; others need a licence from its authors ([terms](https://genemark.bme.gatech.edu/license_download.cgi)) |
+| **TargetP 2.0** | `setup.sh` downloads it from its [authors' repository](https://github.com/JJAlmagro/TargetP-2.0) (CC BY-NC-SA 4.0): non-commercial use only. `--no-targetp` leaves it out |
+| **SignalP 5.0b** (optional) | its licence does not allow us to distribute it. Academic users can [download it from DTU](https://services.healthtech.dtu.dk/services/SignalP-5.0/) and put it in `functional/inputs/signalp/`. Without it the pipeline still runs, and TargetP predicts signal peptides (class `SP`) |
 
 ## Citation and contact
 

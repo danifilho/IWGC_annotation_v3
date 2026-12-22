@@ -1,0 +1,21 @@
+# SignalP 5.0b image of the functional pipeline (images/signalp.sif), OPTIONAL.
+# The DTU licence does not allow distributing SignalP: get your own copy of
+# signalp-5.0b.Linux.tar.gz (https://services.healthtech.dtu.dk/services/SignalP-5.0/),
+# put it in functional/inputs/signalp/ and run setup.sh, or unpack it as
+# external/signalp-5.0b/ next to this file and build. Do not share the image.
+#   singularity build --fakeroot signalp.sif signalp.def
+# base image tag: buster
+Bootstrap: docker
+From: biocorecrg/debian-perlbrew@sha256:bf58be6f2f185a10ce446c9a8a37289ae23018d027b2fd73c52e1566d2664bbb
+
+%files
+    external/signalp-5.0b /external/
+
+%post
+    ln -s /external/signalp-5.0b/bin/signalp /usr/local/bin/signalp
+    chmod a+rx /external/signalp-5.0b/bin/signalp
+
+%test
+    # -version prints the version but exits with 1
+    signalp -version || true
+    command -v signalp

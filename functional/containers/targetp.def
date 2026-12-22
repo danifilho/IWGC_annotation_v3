@@ -1,0 +1,20 @@
+# TargetP 2.0 image of the functional pipeline (images/targetp.sif).
+# setup.sh downloads the program from the authors' repository
+# (https://github.com/JJAlmagro/TargetP-2.0, CC BY-NC-SA 4.0: non-commercial use),
+# checks its sha256 and unpacks it as external/targetp-2.0/ next to this file.
+#   singularity build --fakeroot targetp.sif targetp.def
+# base image tag: buster
+Bootstrap: docker
+From: biocorecrg/debian-perlbrew@sha256:bf58be6f2f185a10ce446c9a8a37289ae23018d027b2fd73c52e1566d2664bbb
+
+%files
+    external/targetp-2.0 /external/
+
+%post
+    ln -s /external/targetp-2.0/bin/targetp /usr/local/bin/targetp
+    chmod a+rx /external/targetp-2.0/bin/targetp
+
+%test
+    # -version prints the version but exits with 1
+    targetp -version || true
+    command -v targetp

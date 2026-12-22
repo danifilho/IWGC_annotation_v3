@@ -90,25 +90,29 @@ def main():
                 multiloc_dict[gene] = fields[1] + fields[2]
                 all_genes.add(gene)
 
-    # SignalP
-    print("Processing SignalP data...")
-    with open(other_files['signalp'], 'r') as signalp:
-        for line in signalp:
-            if not line.startswith('#'):
-                fields = line.strip().split()
-                gene = fields[0]
-                signalp_dict[gene] = fields[4:6]
-                all_genes.add(gene)
+    # SignalP and TargetP are optional: "not run" is not the same as "N/A" (no prediction)
+    signalp_none = targetp_none = "not run"
+    if other_files['signalp']:
+        signalp_none = "N/A"
+        print("Processing SignalP data...")
+        with open(other_files['signalp'], 'r') as signalp:
+            for line in signalp:
+                if not line.startswith('#'):
+                    fields = line.strip().split()
+                    gene = fields[0]
+                    signalp_dict[gene] = fields[4:6]
+                    all_genes.add(gene)
 
-    # TargetP
-    print("Processing TargetP data...")
-    with open(other_files['targetp'], 'r') as targetpfile:
-        for line in targetpfile:
-            if not line.startswith('#'):
-                fields = line.strip().split()
-                gene = fields[0]
-                targetp_dict[gene] = ';'.join(fields[1:])
-                all_genes.add(gene)
+    if other_files['targetp']:
+        targetp_none = "N/A"
+        print("Processing TargetP data...")
+        with open(other_files['targetp'], 'r') as targetpfile:
+            for line in targetpfile:
+                if not line.startswith('#'):
+                    fields = line.strip().split()
+                    gene = fields[0]
+                    targetp_dict[gene] = ';'.join(fields[1:])
+                    all_genes.add(gene)
 
     # Process other MMseqs outputs
     print("Processing other MMseqs data...")
@@ -211,8 +215,8 @@ def main():
 
             # Add fixed columns data
             row.extend([
-                ";".join(signalp_dict.get(gene, ["N/A"])),
-                targetp_dict.get(gene, "N/A"),
+                ";".join(signalp_dict.get(gene, [signalp_none])),
+                targetp_dict.get(gene, targetp_none),
                 multiloc_dict.get(gene, "N/A"),
                 ";".join(sorted(go_dict.get(gene, ["N/A"]))),
                 ";".join(sorted(ipr_dict.get(gene, ["N/A"]))),

@@ -52,9 +52,13 @@ usage() { sed -n '/^# OPTIONS/,/^# END/p' "$0" | sed 's/^# \{0,1\}//; /^OPTIONS$
 #   --iwgc-db DIR            folder with current/GenomesDatabase.v1.fixed.prot and
 #                            herb_res_prots/total_KO_labeled.fasta (not public; ask the lab);
 #                            default: functional/databases/, else the lab copy if this machine has it
-#   --signalp-targetp DIR    SignalP 5.0b and TargetP 2.0 for Linux (folders signalp-5.0b/
-#                            targetp-2.0/ or their .tar.gz; DTU licence); default:
-#                            functional/inputs/signalp_targetp/ if it exists
+#   --signalp DIR            optional: folder with your own copy of SignalP 5.0b for Linux
+#                            (signalp-5.0b/ or signalp-5.0b*.tar.gz; DTU licence, not distributed
+#                            with the pipeline); default: functional/inputs/signalp/, else the lab
+#                            copy if this machine has it, else the pipeline runs without SignalP
+#   --no-signalp             do not run SignalP
+#   --no-targetp             do not run TargetP 2.0 (downloaded from its authors' GitHub;
+#                            CC BY-NC-SA 4.0: non-commercial use only)
 #   --databases-from DIR     reuse a complete functional databases/ folder (hard links or copy)
 #  Machine
 #   --executor local|slurm   default: slurm if sbatch is on PATH, else local
@@ -73,9 +77,14 @@ usage() { sed -n '/^# OPTIONS/,/^# END/p' "$0" | sed 's/^# \{0,1\}//; /^OPTIONS$
 PROJECT=""; SP=""; GENOME=""; PROTEINS=(); RNASEQ=""; R1=""; R2=""
 ISOSEQ=""; SOFTMASKED=""; PREDICTOR=""; OPTS=(); LINEAGE=""
 ODB=12; IWGC_DB=""; DB_FROM=""; EXECUTOR=""; CORES=""; ACCOUNT=""; PARTITION=""; GPU_PARTITION=""
-ENV_NAME=iwgc; IMAGES_FROM=""; SIGTARP=""; SKIP_DL=false; MODULES="structural,functional"; CHECK=false; YES=false
+ENV_NAME=iwgc; IMAGES_FROM=""; SIGNALP_DIR=""; SIGNALP=true; TARGETP=true; SKIP_DL=false; MODULES="structural,functional"; CHECK=false; YES=false
 # lab copy of the IWGC functional databases, used when --iwgc-db is not given
 IWGC_DB_DEFAULTS=(/mnt/ufs18/rs-028/Weed_lab/software/IWGC_functional_databases)
+# lab copy of the SignalP image (for the lab only: DTU licence)
+SIGNALP_IMAGE_DEFAULTS=(/mnt/ufs18/rs-028/Weed_lab/software/IWGC_images/{signalp,sigtarp}.sif)
+# TargetP 2.0 for Linux as published by its authors (github.com/JJAlmagro/TargetP-2.0)
+TARGETP_URL=https://media.githubusercontent.com/media/JJAlmagro/TargetP-2.0/master/targetp-2.0.Linux/targetp-2.0.Linux.tar.gz
+TARGETP_SHA256=e3767a5b674233be6d19b7f8f67826c096ccdec16d607329a6eb758055142cfe
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) PROJECT=$2; shift 2 ;;
@@ -100,7 +109,9 @@ while [ $# -gt 0 ]; do
     --busco-lineage) LINEAGE=$2; shift 2 ;;
     --orthodb-version) ODB=$2; shift 2 ;;
     --iwgc-db) IWGC_DB=$2; shift 2 ;;
-    --signalp-targetp) SIGTARP=$(cd "$2" && pwd -P); shift 2 ;;
+    --signalp) SIGNALP_DIR=$(cd "$2" && pwd -P); shift 2 ;;
+    --no-signalp) SIGNALP=false; shift ;;
+    --no-targetp) TARGETP=false; shift ;;
     --databases-from) DB_FROM=$2; shift 2 ;;
     --executor) EXECUTOR=$2; shift 2 ;;
     --cores) CORES=$2; shift 2 ;;
@@ -178,14 +189,15 @@ CFG() { "$PY" "$REPO/common/configure.py" "$@"; }
 min() { [ "$1" -lt "$2" ] && echo "$1" || echo "$2"; }
 
 # ------------------------------------------------------------------ helpers: images
-pull() {  # pull MODULE_DIR FILE URI
-  local f="$1/images/$2"
+pull() {  # pull MODULE_DIR FILE docker://NAME:TAG@sha256:DIGEST
+  # the digest fixes the image; the tag is for the reader (Singularity takes only one of them)
+  local f="$1/images/$2" uri; uri=$(sed -E 's/:[^:@\/]+@sha256:/@sha256:/' <<<"$3")
   mkdir -p "$1/images"
   [ -e "$f" ] && return 0
   if [ -n "$IMAGES_FROM" ] && [ -e "$IMAGES_FROM/$2" ]; then ln -s "$(abspath "$IMAGES_FROM/$2")" "$f"; return 0; fi
   if $SKIP_DL; then warn "image missing: $f ($3)"; return 0; fi
   echo "pulling $2 <- $3"
-  (cd "$1/images" && $SING pull "$2" "$3") \
+  (cd "$1/images" && $SING pull "$2" "$uri") \
     || warn "could not pull $2 from $3"
 }
 build() {  # build MODULE_DIR FILE RECIPE: build an image from a recipe of this repository
@@ -198,6 +210,15 @@ build() {  # build MODULE_DIR FILE RECIPE: build an image from a recipe of this 
   (cd "$(dirname "$3")" && { $SING build --fakeroot "$f" "$(basename "$3")" >"$PROJECT/tmp/build_$2.log" 2>&1 \
      || $SING build --fakeroot --ignore-fakeroot-command "$f" "$(basename "$3")" >>"$PROJECT/tmp/build_$2.log" 2>&1; }) \
     || { rm -f "$f"; warn "could not build $2 here (log: $PROJECT/tmp/build_$2.log): build it where '$SING build --fakeroot' works and copy it to $1/images/"; }
+}
+build_from() {  # build_from MODULE_DIR FILE RECIPE NAME SOURCE: SOURCE (folder or .tar.gz) goes into the image as external/NAME
+  local b=$PROJECT/tmp/build_$4
+  rm -rf "$b"; mkdir -p "$b/external/$4"
+  if [ -d "$5" ]; then cp -r "$5/." "$b/external/$4/"
+  else tar -xzf "$5" -C "$b/external/$4" --strip-components=1 || { warn "could not unpack $5"; return 0; }; fi
+  cp "$REPO/functional/containers/$3" "$b/"
+  build "$1" "$2" "$b/$3"
+  rm -rf "$b"
 }
 run_settings() {  # run_settings MODULE_DIR
   cat > "$1/run_settings.sh" <<EOF
@@ -245,6 +266,8 @@ set-resources:
     mem_mb: 32000
   multiloc:
     mem_mb: 32000
+  targetp:
+    mem_mb: 32000
 EOF
   fi
 }
@@ -283,8 +306,23 @@ IWGC_HAVE=false
 if [ -z "$IWGC_DB" ] && ! $IWGC_HAVE; then
   for d in "${IWGC_DB_DEFAULTS[@]}"; do [ -s "$d/current/GenomesDatabase.v1.fixed.prot" ] && { IWGC_DB=$d; break; }; done
 fi
-if [ -z "$SIGTARP" ] && ls -d "$F/inputs/signalp_targetp"/signalp-5.0b* "$F/inputs/signalp_targetp"/targetp-2.0* >/dev/null 2>&1; then
-  SIGTARP=$(cd "$F/inputs/signalp_targetp" && pwd -P)
+# SignalP (optional): an image already in the project, --signalp, --images-from,
+# functional/inputs/signalp/, the lab image; else the pipeline runs without it
+SIGNALP_IMG=""
+if $SIGNALP; then
+  if [ -e "$F/images/signalp.sif" ]; then SIGNALP_IMG=$F/images/signalp.sif
+  elif [ -n "$SIGNALP_DIR" ]; then
+    ls -d "$SIGNALP_DIR"/signalp-5.0b* >/dev/null 2>&1 || { echo "ERROR: --signalp: no signalp-5.0b/ or signalp-5.0b*.tar.gz in $SIGNALP_DIR" >&2; exit 1; }
+  else
+    for i in ${IMAGES_FROM:+"$IMAGES_FROM/signalp.sif"} ${IMAGES_FROM:+"$IMAGES_FROM/sigtarp.sif"}; do
+      [ -z "$SIGNALP_IMG" ] && [ -r "$i" ] && SIGNALP_IMG=$i
+    done
+    if [ -z "$SIGNALP_IMG" ] && ls -d "$F/inputs/signalp"/signalp-5.0b* >/dev/null 2>&1; then SIGNALP_DIR=$F/inputs/signalp
+    elif [ -z "$SIGNALP_IMG" ]; then
+      for i in "${SIGNALP_IMAGE_DEFAULTS[@]}"; do [ -z "$SIGNALP_IMG" ] && [ -r "$i" ] && SIGNALP_IMG=$i; done
+    fi
+    [ -n "$SIGNALP_IMG$SIGNALP_DIR" ] || SIGNALP=false
+  fi
 fi
 
 say "Inputs found (project: $PROJECT)"
@@ -300,10 +338,10 @@ if $DO_F; then
   if $IWGC_HAVE; then row "IWGC databases" "functional/databases/"
   elif [ -n "$IWGC_DB" ]; then row "IWGC databases" "$IWGC_DB  -> functional/databases/"
   else row "IWGC databases" "not found: put current/ and herb_res_prots/ in functional/databases/ or give --iwgc-db"; fi
-  if [ -e "$F/images/sigtarp.sif" ]; then row "SignalP/TargetP" "images/sigtarp.sif"
-  elif [ -n "$IMAGES_FROM" ] && [ -e "$IMAGES_FROM/sigtarp.sif" ]; then row "SignalP/TargetP" "$IMAGES_FROM/sigtarp.sif"
-  elif [ -n "$SIGTARP" ]; then row "SignalP/TargetP" "$SIGTARP  -> built into images/sigtarp.sif"
-  else row "SignalP/TargetP" "not found: put signalp-5.0b and targetp-2.0 (DTU) in functional/inputs/signalp_targetp/"; fi
+  if $TARGETP; then row "TargetP 2.0" "yes (non-commercial use only)"; else row "TargetP 2.0" "off"; fi
+  if ! $SIGNALP; then row "SignalP 5.0b" "off (optional: put your copy in functional/inputs/signalp/ or give --signalp)"
+  elif [ -n "$SIGNALP_IMG" ]; then row "SignalP 5.0b" "$SIGNALP_IMG"
+  else row "SignalP 5.0b" "$SIGNALP_DIR  -> built into images/signalp.sif"; fi
 fi
 if [ "$EXECUTOR" = slurm ]; then row "Machine" "SLURM, account ${ACCOUNT:-cluster default}, partition ${PARTITION:-cluster default}"
 else row "Machine" "this machine, $CORES cores"; fi
@@ -339,26 +377,26 @@ if $DO_S; then
   SET+=("protein_files=[$(IFS=,; echo "${PF[*]}")]")
 
   # BUSCO lineage + image
-  if [[ "$LINEAGE" == *_odb12 ]]; then BIMG=busco_v6.1.0.sif; BURI=docker://ezlabgva/busco:v6.1.0_cv2
-  else BIMG=busco.sif; BURI=docker://ezlabgva/busco:v5.8.2_cv1; fi
+  if [[ "$LINEAGE" == *_odb12 ]]; then BIMG=busco_v6.1.0.sif; BURI=docker://ezlabgva/busco:v6.1.0_cv2@sha256:d0d71a43ef4694b44cd5b9a20a9aa93e950bbe8355729c7f442219bf1b091017
+  else BIMG=busco.sif; BURI=docker://ezlabgva/busco:v5.8.2_cv1@sha256:b5d9debf1cda84c9f388a36e14a8553a7750ec2c2efaca41778e431600be1629; fi
   SET+=(busco_lineage="busco_downloads/lineages/$LINEAGE" busco_image="images/$BIMG")
 
   # images
   pull "$S" "$BIMG" "$BURI"
-  pull "$S" samtools.sif docker://staphb/samtools:1.19
-  pull "$S" gffread.sif docker://quay.io/biocontainers/gffread:0.12.7--h077b44d_6
+  pull "$S" samtools.sif docker://staphb/samtools:1.19@sha256:cb21b9d0909f26173d8bae50598a5c24e4027ed0e8d5f978be1fb9da73e6a366
+  pull "$S" gffread.sif docker://quay.io/biocontainers/gffread:0.12.7--h077b44d_6@sha256:f603c5f4c8fff454ab282e917068d91060794e1daa798cbde0c125ade72f189d
   if [ "$PREDICTOR" = braker3 ]; then
-    if $HAS_ISOSEQ; then pull "$S" braker3_isoseq.sif docker://teambraker/braker3:isoseq; else pull "$S" braker3.sif docker://teambraker/braker3:latest; fi
+    if $HAS_ISOSEQ; then pull "$S" braker3_isoseq.sif docker://teambraker/braker3:isoseq@sha256:e2d0bd1f4cc721198136cec50177076263e3f502b9ea64d728813e32c80bbeb8; else pull "$S" braker3.sif docker://teambraker/braker3:v3.1.1@sha256:b85b1358f2f2f5003a60ee897c77f5db251f4d66bdb531b78581b060fe7e4c74; fi
   else
-    pull "$S" braker3.sif docker://teambraker/braker3:v3.1.1   # TSEBRA (Helixer) and UTR steps
+    pull "$S" braker3.sif docker://teambraker/braker3:v3.1.1@sha256:b85b1358f2f2f5003a60ee897c77f5db251f4d66bdb531b78581b060fe7e4c74   # TSEBRA (Helixer) and UTR steps
   fi
-  $HAS_ISOSEQ && pull "$S" minimap2.sif docker://staphb/minimap2:2.26
+  $HAS_ISOSEQ && pull "$S" minimap2.sif docker://staphb/minimap2:2.26@sha256:d55a610b5d299e3b0c1cf8adee9ca8fb0336dfb970b1bff16b477fab19750076
   if ! $HAS_SOFTMASKED; then
-    pull "$S" bedtools.sif docker://quay.io/biocontainers/bedtools:2.31.1--h13024bc_3
+    pull "$S" bedtools.sif docker://quay.io/biocontainers/bedtools:2.31.1--h13024bc_3@sha256:ffcd7aa5cd028e8156b8412cc4c88e4f7c4bfa44c4da24ac2737f82116940559
     build "$S" EDTA.sif "$REPO/structural/containers/EDTA_1.9.6.def"
   fi
   if $HELIXER; then
-    pull "$S" helixer.sif docker://gglyptodon/helixer-docker:helixer_v0.3.7_cuda_12.2.2-cudnn8_1
+    pull "$S" helixer.sif docker://gglyptodon/helixer-docker:helixer_v0.3.7_cuda_12.2.2-cudnn8_1@sha256:ed798e8470876a7ed237c3727bd5df40acd602ceadcb3a9c4e0bfecfca5e648e
     if [ ! -d "$S/helixer_models/land_plant" ] && ! $SKIP_DL && [ -e "$S/images/helixer.sif" ]; then
       echo "downloading the Helixer land_plant model"
       mkdir -p "$S/helixer_models"
@@ -373,12 +411,12 @@ if $DO_S; then
 
   # ncRNA: BRAKER4 run_ncrna images + Rfam (Rfam.cm indexed with cmpress)
   if $NCRNA; then
-    pull "$S" trnascan-se.sif docker://quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0
-    pull "$S" pybarrnap.sif docker://quay.io/biocontainers/pybarrnap:0.5.1--pyhdfd78af_0
-    pull "$S" infernal.sif docker://quay.io/biocontainers/infernal:1.1.5--pl5321h031d066_2
+    pull "$S" trnascan-se.sif docker://quay.io/biocontainers/trnascan-se:2.0.12--pl5321h031d066_0@sha256:ca31ec2230bb4666af9cc9d2345f6e4de8774240350ee5df349b6e45bf36706b
+    pull "$S" pybarrnap.sif docker://quay.io/biocontainers/pybarrnap:0.5.1--pyhdfd78af_0@sha256:e89130dd359b71f5f32a5c47bae1988f2edc36422b9176c8dba7b2d97e2fc6e5
+    pull "$S" infernal.sif docker://quay.io/biocontainers/infernal:1.1.5--pl5321h031d066_2@sha256:96b4eeaf9b96abbfecde16e5b0aa0d323bbd7db38b70341590f2253c7ab4c8ae
     if $LNCRNA; then
-      pull "$S" feelnc.sif docker://quay.io/biocontainers/feelnc:0.2--pl526_0
-      pull "$S" stringtie.sif docker://quay.io/biocontainers/stringtie:3.0.3--h29c0135_0
+      pull "$S" feelnc.sif docker://quay.io/biocontainers/feelnc:0.2--pl526_0@sha256:80753a45c717c2b2d1dededfe2732baa3cea54b12e8a73d1f48542bdef8480fd
+      pull "$S" stringtie.sif docker://quay.io/biocontainers/stringtie:3.0.3--h29c0135_0@sha256:221523fd04f7ffaf76e78617cbb6069e002ee0f16b0068c3033e4bb0869014ee
     fi
     RF=$S/rfam
     if [ ! -s "$RF/Rfam.cm.i1m" ]; then
@@ -482,28 +520,41 @@ if $DO_F; then
     SET+=("extra_binds=[$(dirname "$(readlink -f "$F/inputs/$GENOME_REL")")]")
   fi
 
-  pull "$F" agat.sif     docker://quay.io/biocontainers/agat:1.4.0--pl5321hdfd78af_0
-  pull "$F" gffread.sif  docker://quay.io/biocontainers/gffread:0.12.7--h077b44d_6
-  pull "$F" mmseqs2.sif  docker://quay.io/biocontainers/mmseqs2:13.45111--h95f258a_1
-  pull "$F" iprscan.sif  docker://interpro/interproscan:5.77-108.0
-  pull "$F" hmmer3.sif   docker://quay.io/biocontainers/hmmer:3.3--he1b5a44_0
-  pull "$F" samtools.sif docker://quay.io/biocontainers/samtools:1.19.2--h50ea8bc_1
+  pull "$F" agat.sif     docker://quay.io/biocontainers/agat:1.4.0--pl5321hdfd78af_0@sha256:00cc547aaf4b0e9d91a68c70044d4d34b074980485a2bd7c449b35e5deea49a1
+  pull "$F" gffread.sif  docker://quay.io/biocontainers/gffread:0.12.7--h077b44d_6@sha256:f603c5f4c8fff454ab282e917068d91060794e1daa798cbde0c125ade72f189d
+  pull "$F" mmseqs2.sif  docker://quay.io/biocontainers/mmseqs2:13.45111--h95f258a_1@sha256:469669da0f218c3e5bfb2681c0815a8b16b468b73f0ba902de5ad50b10103644
+  pull "$F" iprscan.sif  docker://interpro/interproscan:5.77-108.0@sha256:e9483dc0f22c6da38043ee05d35cc7e5b895c3386fa21d7895b97658e9a7fcf6
+  pull "$F" hmmer3.sif   docker://quay.io/biocontainers/hmmer:3.3--he1b5a44_0@sha256:af0e8cc56d080e9cc6ce877f5bca8df5c3fb6b479242999f3c04be6cf959f831
+  pull "$F" samtools.sif docker://quay.io/biocontainers/samtools:1.19.2--h50ea8bc_1@sha256:9cd15e719101ae8808e4c3f152cca2bf06f9e1ad8551ed43c1e626cb6afdaa02
   build "$F" multiloc2_v3.img "$REPO/functional/containers/multiloc2.def"
-  # SignalP 5 / TargetP 2 (DTU licence: not redistributable): built from the user's copies
-  if [ ! -e "$F/images/sigtarp.sif" ] && [ -z "$IMAGES_FROM$SIGTARP" ]; then
-    warn "image missing: $F/images/sigtarp.sif: download SignalP 5.0b and TargetP 2.0 (Linux) from https://services.healthtech.dtu.dk/ and give --signalp-targetp DIR"
-  elif [ ! -e "$F/images/sigtarp.sif" ] && [ -n "$SIGTARP" ]; then
-    B=$PROJECT/tmp/sigtarp_build; rm -rf "$B"; mkdir -p "$B/external"
-    for t in signalp-5.0b targetp-2.0; do
-      if [ -d "$SIGTARP/$t" ]; then cp -r "$SIGTARP/$t" "$B/external/"
-      elif ls "$SIGTARP"/$t*.tar.gz >/dev/null 2>&1; then tar -xzf "$(ls "$SIGTARP"/$t*.tar.gz | head -1)" -C "$B/external"
-      else warn "$t not found in $SIGTARP (folder $t/ or $t*.tar.gz)"; fi
-    done
-    cp "$REPO/functional/containers/sigtarp.def" "$B/"
-    build "$F" sigtarp.sif "$B/sigtarp.def"
-  else
-    build "$F" sigtarp.sif "$REPO/functional/containers/sigtarp.def"
+  # TargetP 2.0: the authors' Linux program (or a targetp-2.0*.tar.gz in inputs/targetp/)
+  if $TARGETP; then
+    if [ -e "$F/images/targetp.sif" ] || $SKIP_DL || { [ -n "$IMAGES_FROM" ] && [ -e "$IMAGES_FROM/targetp.sif" ]; }; then
+      build "$F" targetp.sif "$REPO/functional/containers/targetp.def"
+    else
+      TGZ=$(ls "$F"/inputs/targetp/targetp-2.0*.tar.gz 2>/dev/null | head -1 || true)
+      if [ -z "$TGZ" ]; then
+        TGZ=$PROJECT/tmp/targetp-2.0.Linux.tar.gz
+        if ! echo "$TARGETP_SHA256  $TGZ" | sha256sum -c --status 2>/dev/null; then
+          echo "downloading TargetP 2.0 (557 MB)"
+          fetch "$TARGETP_URL" "$TGZ" || true
+        fi
+        echo "$TARGETP_SHA256  $TGZ" | sha256sum -c --status 2>/dev/null \
+          || { rm -f "$TGZ" "$TGZ.part"; TGZ=""; warn "could not download TargetP 2.0 from its authors' repository (or its sha256 is wrong): run setup.sh again, or put targetp-2.0*.tar.gz in $F/inputs/targetp/"; }
+      fi
+      if [ -n "$TGZ" ]; then build_from "$F" targetp.sif targetp.def targetp-2.0 "$TGZ"; fi
+    fi
   fi
+  # SignalP 5.0b: only from a copy that the user has (DTU licence)
+  if $SIGNALP && [ ! -e "$F/images/signalp.sif" ]; then
+    if [ -n "$SIGNALP_IMG" ]; then mkdir -p "$F/images"; ln -sfn "$(abspath "$SIGNALP_IMG")" "$F/images/signalp.sif"
+    else
+      X=$SIGNALP_DIR/signalp-5.0b
+      [ -d "$X" ] || X=$(ls "$SIGNALP_DIR"/signalp-5.0b*.tar.gz | head -1)
+      build_from "$F" signalp.sif signalp.def signalp-5.0b "$X"
+    fi
+  fi
+  SET+=(targetp=$TARGETP signalp=$SIGNALP targetp_threads="$(min 32 "$CORES")" signalp_threads="$(min 8 "$CORES")")
 
   D=$F/databases
   if [ -n "$DB_FROM" ]; then
