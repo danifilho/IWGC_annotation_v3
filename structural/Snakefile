@@ -166,7 +166,11 @@ rule softmask:
         fi
         rm {V}/{output}.names {V}/{output}.unknown
         bedtools maskfasta -fi {V}/{input.genome} -bed {V}/{input.gff} -soft -fo {V}/{output}
-        awk '!/^>/{{n+=length($0); m+=gsub(/[acgtn]/,"&")}} END{{printf "soft-masked: %d / %d bp (%.1f%%)\\n", m, n, 100*m/n}}' {V}/{output}
+        # counted with tr: awk gsub is quadratic in line length and takes many hours
+        # when a whole chromosome is on one line
+        total=$(grep -v '^>' {V}/{output} | tr -d '\\n' | wc -c)
+        masked=$(grep -v '^>' {V}/{output} | tr -cd 'acgtn' | wc -c)
+        awk -v m="$masked" -v n="$total" 'BEGIN{{printf "soft-masked: %d / %d bp (%.1f%%)\\n", m, n, 100*m/n}}'
         """
 
 # ------------------------------------------------------------------ genome
