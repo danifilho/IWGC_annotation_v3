@@ -310,10 +310,17 @@ elif B4_RESULTS:
 
 else:
     GENOME_LOADING_RULES = ["normalize_cds", "extract_final_sequences", "get_longest_isoform"]
+    # rules that load all hints or whole gene sets (TSEBRA on 1.8 M hints needs more
+    # than BRAKER4's 3.75 GB)
+    GENE_SET_RULES = {"run_tsebra": 32000, "run_tsebra_etp_per_run": 32000,
+                      **dict.fromkeys(["merge_hints", "join_hints", "both_agree_rescue", "fix_gtf",
+                                       "filter_internal_stop_codons", "get_anno_fasta", "convert_gtf_to_gff3",
+                                       "gene_support_summary", "generate_statistics", "filter_genemark"], 16000)}
 
     def braker4_extra(genome_bytes):
         mem = max(8000, 4 * genome_bytes // 1000000)
-        auto = " ".join(f"{r}:mem_mb={mem}" for r in GENOME_LOADING_RULES)
+        auto = " ".join([f"{r}:mem_mb={mem}" for r in GENOME_LOADING_RULES] +
+                        [f"{r}:mem_mb={m}" for r, m in GENE_SET_RULES.items()])
         extra = config.get("braker4_extra_args", "") or ""
         # one --set-resources flag: user entries come after, so they win
         if "--set-resources" in extra:
