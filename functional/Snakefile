@@ -273,6 +273,8 @@ rule sigtarp:
         targetp_output="sigtarp_outputs/{species_name}_summary.targetp2"
     params:
         volume_name=config['volume_name']
+    # TargetP uses every CPU it gets: 29 h for 50,000 proteins on one CPU
+    threads: config.get("sigtarp_threads", 20)
     singularity:
         "images/sigtarp.sif"
     shell:

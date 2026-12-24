@@ -488,7 +488,7 @@ if $DO_F; then
   [ -n "${GENOME_REL:-}" ] || GENOME_REL=$(cfg_get "$S/config.yaml" fasta_file)
   [ -n "$GENOME_REL" ] || warn "genome unknown: give --genome (fasta_file of functional/config.yaml is empty)"
   SET=(volume_name="$F" species_name="$SP" final_filtering_gff="$SP.v3.gff3" fasta_file="$GENOME_REL"
-       mmseqs_threads="$(min 20 "$CORES")" interproscan_threads="$(min 30 "$CORES")"
+       mmseqs_threads="$(min 20 "$CORES")" interproscan_threads="$(min 30 "$CORES")" sigtarp_threads="$(min 20 "$CORES")"
        multiloc_jobs="$(min 20 "$CORES")")
   # the genome of the structural module (run.sh also takes it when it is missing)
   if [ -e "$S/inputs/$GENOME_REL" ] && [ ! -e "$F/inputs/$GENOME_REL" ]; then
