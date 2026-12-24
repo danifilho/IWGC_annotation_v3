@@ -134,8 +134,8 @@ def main():
                     gene = fields[0]
                     all_genes.add(gene)
                     subject = fields[1]
-                    evalue = fields[2]
-                    bit_score = fields[3]
+                    evalue = fields[10]
+                    bit_score = fields[11]
                     other_mmseqs_data[gene][database_name] = [subject, evalue, bit_score]
 
 
