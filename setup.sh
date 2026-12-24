@@ -402,6 +402,19 @@ if $DO_S; then
     else (cd "$S" && $SING exec -B "$S" "images/$BIMG" busco --download "$LINEAGE" >/dev/null) || warn "could not download BUSCO lineage $LINEAGE"; fi
   fi
 
+  # compleasm (BRAKER4) needs its own markers and the eukaryota lineage next to the
+  # BUSCO files; with them BRAKER4 does not depend on the BUSCO server
+  CL=$S/busco_downloads/lineages
+  if [ "$PREDICTOR" = braker4 ] && { [ ! -e "$CL/$LINEAGE.done" ] || [ ! -e "$CL/eukaryota_${LINEAGE##*_}.done" ]; }; then
+    if $SKIP_DL || [ ! -e "$S/images/braker3.sif" ]; then warn "compleasm lineage missing: $CL/$LINEAGE.done"
+    else
+      echo "downloading the compleasm lineage"
+      mkdir -p "$CL"
+      $SING exec -B "$S" "$S/images/braker3.sif" env PYTHONNOUSERSITE=1 /opt/conda/bin/python3 /opt/compleasm_kit/compleasm.py \
+        download "${LINEAGE%_*}" --odb "${LINEAGE##*_}" -L "$CL" >/dev/null || warn "could not download the compleasm lineage $LINEAGE (BUSCO server down?): run setup.sh again before the annotation"
+    fi
+  fi
+
   # BRAKER4 workflow: own clone + Snakemake 8 environment + profile
   if [ "$PREDICTOR" = braker4 ]; then
     T=$PROJECT/tools; B4=$T/BRAKER4; B4ENV=$T/envs/braker4
@@ -424,6 +437,13 @@ export SINGULARITY_CACHEDIR="$PROJECT/tmp" APPTAINER_CACHEDIR="$PROJECT/tmp"
 EOF
     mkdir -p "$T/braker4_profile" "$T/singularity_images"
     B4BINDS="-B $PROJECT$(for b in "${BINDS[@]+"${BINDS[@]}"}"; do printf ' -B %s' "$b"; done)"
+    # compleasm 0.2.8 stops when the BUSCO server is down even with the lineages on
+    # disk (it catches its own URLError, not urllib's): a corrected copy is mounted over it
+    if [ ! -s "$T/compleasm.py" ] && [ -e "$S/images/braker3.sif" ]; then
+      $SING exec "$S/images/braker3.sif" cat /opt/compleasm_kit/compleasm.py | sed 's/except URLError:/except OSError:/' > "$T/compleasm.py"
+      chmod 755 "$T/compleasm.py"
+    fi
+    [ -s "$T/compleasm.py" ] && B4BINDS="$B4BINDS -B $T/compleasm.py:/opt/compleasm_kit/compleasm.py"
     if [ "$EXECUTOR" = slurm ]; then
       cat > "$T/braker4_profile/config.yaml" <<EOF
 executor: slurm
