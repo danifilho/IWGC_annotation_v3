@@ -75,6 +75,10 @@ rule gff_read:
         """
 
 # Rule to run MMseqs2 for each database
+def mmseqs_mem_mb(db):
+    size = os.path.getsize(db) if os.path.exists(db) else 0
+    return int(config.get("mmseqs_mem_mb") or min(250000, max(64000, 20 * size // 1000000)))
+
 rule mmseqs2:
     input:
         aa="gff_read_output/{species_name}.aa",
@@ -88,6 +92,9 @@ rule mmseqs2:
         # the ncbi search died with "Could not create symlink of /tmp/...".
         tmpdir="tmp/mmseqs_{database_name}"
     threads: config.get("mmseqs_threads", 20)
+    resources:
+        # 20x the database file (UniRef50, 12 GB: 245 GB), between 64 and 250 GB
+        mem_mb=lambda wildcards: mmseqs_mem_mb(database_dict[wildcards.database_name])
     shell:
         """
         echo "Running mmseqs2 with input: {input.aa} and database: {input.database}"
@@ -105,8 +112,11 @@ rule mmseqs2:
             exit 1
           fi
         fi
+        # MMseqs2 plans for the memory of the whole node, not of the job: limit it to
+        # 80% of the job's memory (or of the machine, if smaller); it splits the database if needed
+        LIMIT=$(awk -v j={resources.mem_mb} '/MemTotal/ {{ m = $2 / 1024; if (j < m) m = j; printf "%dM", m * 0.8 }}' /proc/meminfo)
         rm -rf {params.volume_name}/{params.tmpdir} && mkdir -p {params.volume_name}/{params.tmpdir}
-        singularity exec -B {params.volume_name}:/data {params.volume_name}/images/mmseqs2.sif /bin/bash -c "cd /data && mmseqs easy-search {input.aa} {input.database} {output.ofmt6} /data/{params.tmpdir} --threads {threads} --format-mode 0 --start-sens 2 -s 7 --sens-steps 3"
+        singularity exec -B {params.volume_name}:/data {params.volume_name}/images/mmseqs2.sif /bin/bash -c "cd /data && mmseqs easy-search {input.aa} {input.database} {output.ofmt6} /data/{params.tmpdir} --threads {threads} --split-memory-limit $LIMIT --format-mode 0 --start-sens 2 -s 7 --sens-steps 3"
         rm -rf {params.volume_name}/{params.tmpdir}
         """
 

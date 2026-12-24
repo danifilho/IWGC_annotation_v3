@@ -239,8 +239,6 @@ set-resources:
     mem_mb: 48000
   ncrna_feelnc:
     mem_mb: 64000
-  mmseqs2:
-    mem_mb: 64000
   interproscan:
     mem_mb: 32000
   multiloc:
