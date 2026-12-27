@@ -5,7 +5,8 @@ go_list=$3
 xdir=$4
 volume_name=$5
 
-for acc in `cat ${input_list}  `
+run_list() {     # $1 = list of protein IDs, $2 = file for the IDs without a result
+for acc in `cat $1`
    do
        #this should put work into the background, but we have to wait for it all
        # to finish so
@@ -34,7 +35,20 @@ for acc in `cat ${input_list}  `
       cat ${accession}.multLoc2out | awk ' ! a[$1]++ ' \
       | egrep -v '^Detailed|^sequence|^predictor|^origin|^$|^Multi' >> ${xdir}/ml2.out
     else
-      echo ${accession} >> ${xdir}/failed.list
+      printf "${acc}\n" >> $2
     fi
    rm -rf ${xdir}/${accession}.fa ${xdir}/${accession}.goterms ${xdir}/tmp_${accession}
  done
+}
+
+# The first MultiLoc2 of some parts can fail when all the parts start together, and the
+# same proteins work later: proteins without a result are tried once more at the end.
+# Proteins of 2-4 amino acids always fail (MultiLoc2 cannot profile them).
+run_list ${input_list} ${xdir}/retry.list
+if [ -s ${xdir}/retry.list ] ; then
+    run_list ${xdir}/retry.list ${xdir}/failed.list
+fi
+if [ -s ${xdir}/failed.list ] ; then
+    echo "MultiLoc2: no result for $(wc -l < ${xdir}/failed.list) protein(s) of ${input_list}: $(tr '\n' ' ' < ${xdir}/failed.list)" >&2
+fi
+exit 0
