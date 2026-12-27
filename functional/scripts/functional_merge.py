@@ -85,9 +85,10 @@ def main():
     with open(other_files['multiloc'], 'r') as multiloc:
         for line in multiloc:
             if not line.startswith('\t'):
-                fields = line.strip().split()
+                # tab-separated: some locations have two words ("plasma membrane: 0.85")
+                fields = line.strip().split('\t')
                 gene = fields[0]
-                multiloc_dict[gene] = fields[1] + fields[2]
+                multiloc_dict[gene] = fields[1].replace(' ', '')
                 all_genes.add(gene)
 
     # SignalP
