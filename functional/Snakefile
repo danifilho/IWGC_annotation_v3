@@ -232,6 +232,9 @@ rule multiloc:
     threads: config.get("multiloc_jobs", 20)
     shell:
         """
+        # index the proteins once: when the parallel jobs all create the index, some read
+        # it half written and get an empty sequence (no MultiLoc2 result)
+        singularity exec -B {params.volume_name}:/data {params.volume_name}/images/samtools.sif samtools faidx /data/{input.aa}
         cd splits
         declare -a pid_array
         parts=(x??)          # the parts written by prot_list (xaa, xab, ...)

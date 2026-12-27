@@ -41,9 +41,8 @@ for acc in `cat $1`
  done
 }
 
-# The first MultiLoc2 of some parts can fail when all the parts start together, and the
-# same proteins work later: proteins without a result are tried once more at the end.
-# Proteins of 2-4 amino acids always fail (MultiLoc2 cannot profile them).
+# Proteins without a result are tried once more at the end.
+# Proteins of 2-5 amino acids always fail (MultiLoc2 cannot profile them).
 run_list ${input_list} ${xdir}/retry.list
 if [ -s ${xdir}/retry.list ] ; then
     run_list ${xdir}/retry.list ${xdir}/failed.list
