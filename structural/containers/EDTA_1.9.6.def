@@ -2,8 +2,9 @@
 # The plain biocontainers image has busybox grep, which makes EDTA fail; this
 # recipe adds GNU grep/sed/gawk/findutils. Build (setup.sh does it):
 #   singularity build --fakeroot EDTA.sif EDTA_1.9.6.def
+# base image tag: 24.3.0-0
 Bootstrap: docker
-From: condaforge/miniforge3:24.3.0-0
+From: condaforge/miniforge3@sha256:f412616c712b00c09b4fdfd3001941d1876dfed5ab821bcf1e48ada60b70b7cb
 Stage: build
 
 %post
@@ -16,8 +17,9 @@ Stage: build
     echo abc | /opt/gnu-tools/bin/grep -oP 'a(?=b)'
 
 # ---------- stage 2: the biocontainers EDTA image, plus the overlay ----------
+# base image tag: 1.9.6--hdfd78af_2
 Bootstrap: docker
-From: quay.io/biocontainers/edta:1.9.6--hdfd78af_2
+From: quay.io/biocontainers/edta@sha256:59b88cd42727f4e4cfe61a1635adaf4e75acdf5c98fae2eb63bf20750a28f1d1
 Stage: final
 
 %files from build

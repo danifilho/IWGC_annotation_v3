@@ -33,3 +33,4 @@ tmp/
 /functional/*_outputs/
 /tools/
 setup_*.log
+/functional/tools/

@@ -3,8 +3,9 @@
 # 2.9.0, NDHall/MultiLoc2-1 branch noweb_nointerpro), installed without apt so
 # that it builds as a normal user (setup.sh does it):
 #   singularity build --fakeroot [--ignore-fakeroot-command] multiloc2_v3.img multiloc2.def
+# base image tag: 2.7.18-buster
 Bootstrap: docker
-From: python:2.7.18-buster
+From: python@sha256:d8fac68ebdc45b8d66d53f1ed6c1532da81109a8f5532a6ca0c951ed31107d70
 
 %post
     set -eu
