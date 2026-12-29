@@ -69,6 +69,8 @@ If an input is missing or unclear (no genome, two genome files, no species code)
 - writes both `config.yaml` files and the run scripts for this machine (SLURM when `sbatch` is there);
 - ends with a dry run of both modules and a list of anything still missing.
 
+**On a SLURM cluster, `./setup.sh --submit`** checks the inputs and asks in the terminal, then does the downloads in a job (16 CPUs, 64 GB, up to 24 h), so a closed connection or the CPU time limit of a login node does not cut them. The log is `setup_<job>.log`; it ends with what is still missing and the next commands. The annotation is not started. The compute nodes need internet access; if an image cannot be built there, the log says so.
+
 Every option overrides what it finds: `--species`, `--genome`, `--proteins`, `--rnaseq-dir`, `--isoseq`, `--softmasked-genome`, `--helixer`/`--no-helixer`, `--utrs`, `--ncrna`/`--lncrna`, `--busco-lineage`, `--slurm-account`, `--slurm-partition`, `--slurm-gpu-partition` (Helixer on a GPU), `--images-from DIR` and `--databases-from DIR` (reuse what you have), `--project DIR` (another folder than the repository), `--yes` (do not ask). All options: `./setup.sh --help`. All config keys: [Configuration](https://github.com/danifilho/IWGC_annotation_v3/wiki/Configuration). Manual setup, image list and database downloads: [Installation and setup](https://github.com/danifilho/IWGC_annotation_v3/wiki/Installation-and-Setup).
 
 > Containers see only the module folder and the folders in `extra_binds`. setup.sh adds the folders that symlinked inputs point to.

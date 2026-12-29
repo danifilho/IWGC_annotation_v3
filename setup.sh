@@ -18,6 +18,7 @@
 #
 #   ./setup.sh            find the inputs, show them, ask, then download what is missing
 #   ./setup.sh --check    only find and show the inputs
+#   ./setup.sh --submit   the same as ./setup.sh, but the downloads run as a SLURM job
 # Every option below overrides what is found. Run ./setup.sh --help for all of
 # them. Running it again skips what is already there.
 set -euo pipefail
@@ -32,6 +33,9 @@ usage() { sed -n '/^# OPTIONS/,/^# END/p' "$0" | sed 's/^# \{0,1\}//; /^OPTIONS$
 #                            default: species_abbreviation of structural/config.yaml
 #   --check                  find and show the inputs, then stop (changes nothing)
 #   --yes                    do not ask before starting
+#   --submit                 SLURM: check the inputs and ask here, then do the rest (downloads,
+#                            images, configs) in a job: 16 CPUs, 64 GB, 24 h; the annotation
+#                            is not started
 #  Inputs: default = structural/config.yaml, else the folders in structural/inputs/
 #   --genome FILE            unmasked genome FASTA, simple headers
 #   --proteins FILE [...]    protein FASTA of close relatives (OrthoDB Viridiplantae is added)
@@ -70,6 +74,7 @@ usage() { sed -n '/^# OPTIONS/,/^# END/p' "$0" | sed 's/^# \{0,1\}//; /^OPTIONS$
 # END
 
 # ------------------------------------------------------------------ options
+ARGS=("$@"); SUBMIT=false   # ARGS: given again to setup.sh in the job of --submit
 PROJECT=""; SP=""; GENOME=""; PROTEINS=(); RNASEQ=""; R1=""; R2=""
 ISOSEQ=""; SOFTMASKED=""; PREDICTOR=""; OPTS=(); LINEAGE=""
 ODB=12; IWGC_DB=""; DB_FROM=""; EXECUTOR=""; CORES=""; ACCOUNT=""; PARTITION=""; GPU_PARTITION=""
@@ -82,6 +87,7 @@ while [ $# -gt 0 ]; do
     --species) SP=$2; shift 2 ;;
     --check) CHECK=true; shift ;;
     --yes|-y) YES=true; shift ;;
+    --submit) SUBMIT=true; shift ;;
     --genome) GENOME=$2; shift 2 ;;
     --proteins) shift; while [ $# -gt 0 ] && [ "${1#--}" = "$1" ]; do PROTEINS+=("$1"); shift; done ;;
     --rnaseq-dir) RNASEQ=$2; shift 2 ;;
@@ -120,6 +126,9 @@ if [ -z "$EXECUTOR" ]; then command -v sbatch >/dev/null 2>&1 && EXECUTOR=slurm 
 [ "$EXECUTOR" = local ] || [ "$EXECUTOR" = slurm ] || { echo "--executor must be local or slurm" >&2; exit 1; }
 if [ "$EXECUTOR" = slurm ] && [ -z "$ACCOUNT" ] && command -v sacctmgr >/dev/null 2>&1; then
   ACCOUNT=$(sacctmgr -n -P show user "$USER" format=defaultaccount 2>/dev/null | head -1 || true)
+fi
+if $SUBMIT && [ "$EXECUTOR" != slurm ]; then
+  echo "ERROR: --submit needs SLURM (sbatch on PATH, and not --executor local)" >&2; exit 1
 fi
 case ",$MODULES," in *,structural,*) DO_S=true ;; *) DO_S=false ;; esac
 case ",$MODULES," in *,functional,*) DO_F=true ;; *) DO_F=false ;; esac
@@ -172,6 +181,8 @@ command -v wget >/dev/null 2>&1 || command -v curl >/dev/null 2>&1 || { echo "ER
 # local: the cores of this machine. SLURM: each step is its own job, so the
 # machine running setup.sh does not limit the threads (they are capped per step)
 if [ -z "$CORES" ]; then [ "$EXECUTOR" = slurm ] && CORES=128 || CORES=$(nproc); fi
+# threads of the work done by setup.sh itself (nproc = the CPUs of the job, in a job)
+HERE=$(nproc); [ "$HERE" -le "$CORES" ] || HERE=$CORES
 CONDA_BASE=$(conda info --base)
 echo "conda: $CONDA_BASE   containers: $SING $($SING --version | awk '{print $NF}')   cores: $CORES   executor: $EXECUTOR"
 
@@ -327,9 +338,40 @@ fi
 if [ "$EXECUTOR" = slurm ]; then row "Machine" "SLURM, account ${ACCOUNT:-cluster default}, partition ${PARTITION:-cluster default}"
 else row "Machine" "this machine, $CORES cores"; fi
 $CHECK && { echo; echo "(--check: nothing was changed)"; exit 0; }
+# two setup.sh in the same project would write the same files
+JOBID_FILE=$PROJECT/tmp/setup_job.id
+if [ "$EXECUTOR" = slurm ] && [ -s "$JOBID_FILE" ]; then
+  OLD=$(cat "$JOBID_FILE")
+  if [ "$OLD" != "${SLURM_JOB_ID:-}" ] && [ -n "$(squeue -h -j "$OLD" 2>/dev/null || true)" ]; then
+    echo "setup.sh is already running for this project in job $OLD (log: $PROJECT/setup_$OLD.log)" >&2; exit 1
+  fi
+fi
+CPU_LIMIT=$(ulimit -t)
+if [ "$EXECUTOR" = slurm ] && ! $SUBMIT && [ -z "${SLURM_JOB_ID:-}" ] && [ "$CPU_LIMIT" != unlimited ]; then
+  printf '\nNote: this machine stops every process after %s minutes of CPU time, which can cut\nthe preparation of the databases. ./setup.sh --submit does it in a SLURM job.\n' $((CPU_LIMIT / 60))
+fi
 if ! $YES && [ -t 0 ]; then
   read -r -p "Continue (download what is missing, write the configs)? [Y/n] " ans
   case "$ans" in [nN]*) echo "stopped"; exit 0 ;; esac
+fi
+if $SUBMIT; then
+  JOB=$PROJECT/tmp/setup_job.sh
+  { echo '#!/usr/bin/env bash'
+    echo "# written by setup.sh --submit: the same command, in a SLURM job"
+    printf 'cd %q || exit 1\nexec bash %q --yes' "$PWD" "$REPO/setup.sh"
+    for a in "${ARGS[@]}"; do [ "$a" = --submit ] || printf ' %q' "$a"; done
+    echo; } > "$JOB"
+  ID=$(sbatch --parsable --job-name="setup-$SP" ${ACCOUNT:+-A "$ACCOUNT"} ${PARTITION:+-p "$PARTITION"} \
+    --nodes=1 --ntasks=1 --cpus-per-task=16 --mem=64G --time=1-00:00:00 --export=ALL \
+    --open-mode=append --output="$PROJECT/setup_%j.log" "$JOB") || { echo "ERROR: sbatch did not accept the job" >&2; exit 1; }
+  ID=${ID%%;*}; echo "$ID" > "$JOBID_FILE"
+  LOG=$PROJECT/setup_$ID.log
+  printf '\nSubmitted: job %s. You can close this terminal.\n' "$ID"
+  echo "  progress:  tail -f $LOG"
+  echo "  state:     squeue -j $ID"
+  echo "The log ends with 'Still missing' (if anything is) and 'Next', the commands that start"
+  echo "the annotation. If the job is cut, run ./setup.sh --submit again: it continues."
+  exit 0
 fi
 if $DO_S; then
   "${DETECT[@]}" --apply --out "$PROJECT/tmp/inputs.sh" >/dev/null
@@ -564,7 +606,7 @@ if $DO_F; then
   if [ ! -s "$D/mmseqs_db/uniref50.dbtype" ]; then
     if $SKIP_DL || [ ! -e "$F/images/mmseqs2.sif" ]; then warn "UniRef50 missing: $D/mmseqs_db/uniref50"
     else echo "downloading UniRef50 (MMseqs2 database; large, takes hours)"; rm -rf "$D/mmseqs_db.part"; mkdir -p "$D/mmseqs_db" "$D/mmseqs_db.part"
-      if $SING exec -B "$F" -B "$PROJECT/tmp" "$F/images/mmseqs2.sif" mmseqs databases UniRef50 "$D/mmseqs_db.part/uniref50" "$PROJECT/tmp/mmseqs_dl" --threads "$CORES" \
+      if $SING exec -B "$F" -B "$PROJECT/tmp" "$F/images/mmseqs2.sif" mmseqs databases UniRef50 "$D/mmseqs_db.part/uniref50" "$PROJECT/tmp/mmseqs_dl" --threads "$HERE" \
          && [ -s "$D/mmseqs_db.part/uniref50.dbtype" ]; then mv -f "$D/mmseqs_db.part"/* "$D/mmseqs_db/"
       else warn "UniRef50 download failed: run setup.sh again"; fi
       rm -rf "$PROJECT/tmp/mmseqs_dl" "$D/mmseqs_db.part"; fi
