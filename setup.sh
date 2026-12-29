@@ -81,6 +81,8 @@ ODB=12; IWGC_DB=""; DB_FROM=""; EXECUTOR=""; CORES=""; ACCOUNT=""; PARTITION="";
 ENV_NAME=iwgc; IMAGES_FROM=""; SIGTARP=""; SKIP_DL=false; MODULES="structural,functional"; CHECK=false; YES=false
 # lab copy of the IWGC functional databases, used when --iwgc-db is not given
 IWGC_DB_DEFAULTS=(/mnt/ufs18/rs-028/Weed_lab/software/IWGC_functional_databases)
+# lab copy of BUSCO lineages, used only when the BUSCO server does not answer
+BUSCO_DEFAULTS=(/mnt/ufs18/rs-028/Weed_lab/software/databases/busco_downloads)
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) PROJECT=$2; shift 2 ;;
@@ -166,6 +168,18 @@ fetch() {  # fetch URL FILE: FILE appears only when the download is complete
 fetch_gunzip() {  # fetch_gunzip URL.gz FILE: download and decompress; FILE appears only when complete
   [ -s "$2.gz" ] && gzip -t "$2.gz" 2>/dev/null || { rm -f "$2.gz"; fetch "$1" "$2.gz" || return 1; }
   gunzip -c "$2.gz" > "$2.tmp" && mv "$2.tmp" "$2" && rm -f "$2.gz"
+}
+busco_up() {  # does the BUSCO server answer? (when it is down, busco and compleasm wait for a very long time)
+  local u=https://busco-data.ezlab.org/v5/data/file_versions.tsv i
+  for i in 1 2 3; do
+    if command -v curl >/dev/null 2>&1; then curl -fsL -o /dev/null --max-time 20 "$u" && return 0
+    else wget -q -O /dev/null --tries=1 --timeout=20 "$u" && return 0; fi
+  done
+  return 1
+}
+lineage_ok() {  # lineage_ok DIR: a BUSCO lineage with all its models
+  local n; n=$(sed -n 's/^number_of_BUSCOs=//p' "$1/dataset.cfg" 2>/dev/null) || return 1
+  [ -n "$n" ] && [ "$(find -L "$1/hmms" -name '*.hmm' 2>/dev/null | wc -l)" -eq "$n" ]
 }
 place() {  # place SRC DEST_DIR: hard link if possible, else copy
   local src; src=$(abspath "$1"); mkdir -p "$2"
@@ -467,9 +481,28 @@ if $DO_S; then
   fi
 
   # BUSCO lineage files
-  if [ ! -d "$S/busco_downloads/lineages/$LINEAGE" ]; then
-    if $SKIP_DL || [ ! -e "$S/images/$BIMG" ]; then warn "BUSCO lineage missing: $S/busco_downloads/lineages/$LINEAGE"
-    else (cd "$S" && $SING exec -B "$S" "images/$BIMG" busco --download "$LINEAGE" >/dev/null) || warn "could not download BUSCO lineage $LINEAGE"; fi
+  L=$S/busco_downloads/lineages/$LINEAGE; BUSCO_UP=""
+  if ! lineage_ok "$L"; then
+    if $SKIP_DL; then warn "BUSCO lineage missing or incomplete: $L"
+    else
+      if [ -e "$L" ]; then mv "$L" "$L.incomplete.$(date +%Y%m%d%H%M%S)"; echo "the BUSCO lineage was incomplete: moved to $L.incomplete.*"; fi
+      busco_up && BUSCO_UP=true || BUSCO_UP=false
+      if $BUSCO_UP && [ -e "$S/images/$BIMG" ]; then
+        echo "downloading the BUSCO lineage $LINEAGE"
+        (cd "$S" && timeout 3600 $SING exec -B "$S" "images/$BIMG" busco --download "$LINEAGE") || true
+      fi
+      if ! lineage_ok "$L"; then
+        for d in "${BUSCO_DEFAULTS[@]}"; do
+          lineage_ok "$d/lineages/$LINEAGE" || continue
+          echo "BUSCO server not available: copying $LINEAGE ($(grep creation_date "$d/lineages/$LINEAGE/dataset.cfg")) from $d"
+          rm -rf "$L.part"; mkdir -p "$(dirname "$L")"
+          cp -rL "$d/lineages/$LINEAGE" "$L.part" && { [ ! -e "$L" ] || rm -rf "$L"; } && mv "$L.part" "$L"
+          [ -e "$S/busco_downloads/file_versions.tsv" ] || cp "$d/file_versions.tsv" "$S/busco_downloads/" 2>/dev/null || true
+          break
+        done
+      fi
+      lineage_ok "$L" || warn "could not download the BUSCO lineage $LINEAGE (BUSCO server down?): run setup.sh again later"
+    fi
   fi
 
   # compleasm (BRAKER4) needs its own markers and the eukaryota lineage next to the
@@ -478,10 +511,11 @@ if $DO_S; then
   if [ "$PREDICTOR" = braker4 ] && { [ ! -e "$CL/$LINEAGE.done" ] || [ ! -e "$CL/eukaryota_${LINEAGE##*_}.done" ]; }; then
     if $SKIP_DL || [ ! -e "$S/images/braker3.sif" ]; then warn "compleasm lineage missing: $CL/$LINEAGE.done"
     else
-      echo "downloading the compleasm lineage"
+      [ -n "$BUSCO_UP" ] || { busco_up && BUSCO_UP=true || BUSCO_UP=false; }
+      $BUSCO_UP && echo "downloading the compleasm lineage"
       mkdir -p "$CL"
-      $SING exec -B "$S" "$S/images/braker3.sif" env PYTHONNOUSERSITE=1 /opt/conda/bin/python3 /opt/compleasm_kit/compleasm.py \
-        download "${LINEAGE%_*}" --odb "${LINEAGE##*_}" -L "$CL" >/dev/null || warn "could not download the compleasm lineage $LINEAGE (BUSCO server down?): run setup.sh again before the annotation"
+      $BUSCO_UP && timeout 3600 $SING exec -B "$S" "$S/images/braker3.sif" env PYTHONNOUSERSITE=1 /opt/conda/bin/python3 /opt/compleasm_kit/compleasm.py \
+        download "${LINEAGE%_*}" --odb "${LINEAGE##*_}" -L "$CL" || warn "could not download the compleasm lineage $LINEAGE (BUSCO server down?): run setup.sh again before the annotation"
     fi
   fi
 
