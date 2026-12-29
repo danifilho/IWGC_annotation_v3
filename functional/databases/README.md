@@ -7,4 +7,4 @@ current/GenomesDatabase.v1.fixed.prot
 herb_res_prots/total_KO_labeled.fasta
 ```
 
-or give `./setup.sh --iwgc-db DIR`. setup.sh downloads UniRef50, Pfam-A and the InterProScan data into this folder.
+or give `./setup.sh --iwgc-db DIR`. setup.sh downloads UniRef50 and the InterProScan data into this folder.

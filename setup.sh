@@ -23,6 +23,7 @@
 # them. Running it again skips what is already there.
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+VERSION=$(cat "$REPO/VERSION")
 
 usage() { sed -n '/^# OPTIONS/,/^# END/p' "$0" | sed 's/^# \{0,1\}//; /^OPTIONS$/d; /^END$/d'; exit "${1:-0}"; }
 # OPTIONS
@@ -74,6 +75,7 @@ usage() { sed -n '/^# OPTIONS/,/^# END/p' "$0" | sed 's/^# \{0,1\}//; /^OPTIONS$
 #   --conda-env NAME         conda environment for Snakemake (default: iwgc)
 #   --images-from DIR        reuse .sif images from DIR (symlinked) instead of pulling them
 #   --skip-downloads         download nothing; only report what is missing
+#   --version                show the version of the pipeline
 #   --modules LIST           structural,functional (default: both)
 # END
 
@@ -133,6 +135,7 @@ while [ $# -gt 0 ]; do
     --skip-downloads) SKIP_DL=true; shift ;;
     --modules) MODULES=$2; shift 2 ;;
     -h|--help) usage 0 ;;
+    --version) echo "IWGC annotation pipeline $VERSION"; exit 0 ;;
     *) echo "unknown option: $1 (see --help)" >&2; exit 1 ;;
   esac
 done
@@ -201,6 +204,7 @@ place() {  # place SRC DEST_DIR: hard link if possible, else copy
 }
 
 # ------------------------------------------------------------------ 1. requirements
+echo "IWGC annotation pipeline $VERSION"
 say "Checking requirements"
 [ "$(uname -s)" = Linux ] || echo "WARNING: this pipeline needs Linux (Singularity/Apptainer); $(uname -s) is not supported" >&2
 command -v conda >/dev/null 2>&1 || { echo "ERROR: conda not found. Install Miniforge: https://github.com/conda-forge/miniforge" >&2; exit 1; }
@@ -276,7 +280,8 @@ tool() {  # tool MODULE_DIR NAME SOURCE: SOURCE (folder, .tar.gz, or image with 
 }
 run_settings() {  # run_settings MODULE_DIR
   cat > "$1/run_settings.sh" <<EOF
-# written by setup.sh $(date +%F); read by run.sh
+# written by setup.sh $VERSION, $(date +%F); read by run.sh
+PIPELINE_VERSION=$VERSION
 CONDA_BASE="$CONDA_BASE"
 CONDA_ENV="$ENV_NAME"
 EXECUTOR=$EXECUTOR
@@ -632,7 +637,7 @@ if $DO_F; then
   [ -n "${GENOME_REL:-}" ] || GENOME_REL=$(cfg_get "$S/config.yaml" fasta_file)
   [ -n "$GENOME_REL" ] || warn "genome unknown: give --genome (fasta_file of functional/config.yaml is empty)"
   SET=(volume_name="$F" species_name="$SP" final_filtering_gff="$SP.v3.gff3" fasta_file="$GENOME_REL"
-       mmseqs_threads="$(min 20 "$CORES")" interproscan_threads="$(min 30 "$CORES")" sigtarp_threads="$(min 20 "$CORES")"
+       mmseqs_threads="$(min 20 "$CORES")" interproscan_threads="$(min 30 "$CORES")"
        multiloc_jobs="$(min 20 "$CORES")")
   # the genome of the structural module (run.sh also takes it when it is missing)
   if [ -e "$S/inputs/$GENOME_REL" ] && [ ! -e "$F/inputs/$GENOME_REL" ]; then
@@ -648,7 +653,6 @@ if $DO_F; then
   pull "$F" gffread.sif  docker://quay.io/biocontainers/gffread:0.12.7--h077b44d_6@sha256:f603c5f4c8fff454ab282e917068d91060794e1daa798cbde0c125ade72f189d
   pull "$F" mmseqs2.sif  docker://quay.io/biocontainers/mmseqs2:13.45111--h95f258a_1@sha256:469669da0f218c3e5bfb2681c0815a8b16b468b73f0ba902de5ad50b10103644
   pull "$F" iprscan.sif  docker://interpro/interproscan:5.77-108.0@sha256:e9483dc0f22c6da38043ee05d35cc7e5b895c3386fa21d7895b97658e9a7fcf6
-  pull "$F" hmmer3.sif   docker://quay.io/biocontainers/hmmer:3.3--he1b5a44_0@sha256:af0e8cc56d080e9cc6ce877f5bca8df5c3fb6b479242999f3c04be6cf959f831
   pull "$F" samtools.sif docker://quay.io/biocontainers/samtools:1.19.2--h50ea8bc_1@sha256:9cd15e719101ae8808e4c3f152cca2bf06f9e1ad8551ed43c1e626cb6afdaa02
   build "$F" multiloc2_v3.img "$REPO/functional/containers/multiloc2.def"
   # TargetP and SignalP are ready-made Linux programs: they run from functional/tools/ in a public Debian image
@@ -673,11 +677,11 @@ if $DO_F; then
     elif [ -d "$SIGNALP_DIR/signalp-5.0b" ]; then tool "$F" signalp-5.0b "$SIGNALP_DIR/signalp-5.0b"
     else tool "$F" signalp-5.0b "$(ls "$SIGNALP_DIR"/signalp-5.0b*.tar.gz | head -1)"; fi
   fi
-  SET+=(targetp=$TARGETP signalp=$SIGNALP targetp_threads="$(min 32 "$CORES")" signalp_threads="$(min 8 "$CORES")")
+  SET+=(pipeline_version="\"$VERSION\"" targetp=$TARGETP signalp=$SIGNALP targetp_threads="$(min 32 "$CORES")" signalp_threads="$(min 8 "$CORES")")
 
   D=$F/databases
   if [ -n "$DB_FROM" ]; then
-    for x in current herb_res_prots mmseqs_db interproscan-5.77-108.0 Pfam-A.hmm Pfam-A.hmm.h3f Pfam-A.hmm.h3i Pfam-A.hmm.h3m Pfam-A.hmm.h3p; do
+    for x in current herb_res_prots mmseqs_db interproscan-5.77-108.0; do
       [ -e "$D/$x" ] || [ ! -e "$DB_FROM/$x" ] || cp -al "$DB_FROM/$x" "$D/" 2>/dev/null || cp -r "$DB_FROM/$x" "$D/"
     done
   fi
@@ -695,15 +699,6 @@ if $DO_F; then
          && [ -s "$D/mmseqs_db.part/uniref50.dbtype" ]; then mv -f "$D/mmseqs_db.part"/* "$D/mmseqs_db/"
       else warn "UniRef50 download failed: run setup.sh again"; fi
       rm -rf "$PROJECT/tmp/mmseqs_dl" "$D/mmseqs_db.part"; fi
-  fi
-  if [ ! -s "$D/Pfam-A.hmm.h3m" ]; then
-    if $SKIP_DL || [ ! -e "$F/images/hmmer3.sif" ]; then warn "Pfam-A missing: $D/Pfam-A.hmm"
-    else echo "downloading Pfam-A"
-      mkdir -p "$D/Pfam.part"
-      { [ -s "$D/Pfam.part/Pfam-A.hmm" ] || fetch_gunzip https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz "$D/Pfam.part/Pfam-A.hmm"; } \
-        && $SING exec -B "$F" "$F/images/hmmer3.sif" hmmpress -f "$D/Pfam.part/Pfam-A.hmm" >/dev/null \
-        && mv -f "$D/Pfam.part"/Pfam-A.hmm* "$D/" && rmdir "$D/Pfam.part" \
-        || warn "Pfam-A download/hmmpress failed: run setup.sh again (it continues where it stopped)"; fi
   fi
   IPR=interproscan-5.77-108.0; IPR_MB=34240
   # complete = size of all data files of this release, without the index files (a cut

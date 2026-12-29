@@ -16,7 +16,7 @@ def main():
     signalp_dict = defaultdict(list)
     ipr_dict = defaultdict(set)
     go_dict = defaultdict(set)
-    hmmer_dict = defaultdict(list)
+    pfam_dict = defaultdict(list)    # (start, accession) of each InterProScan Pfam match
     multiloc_dict = defaultdict(str)
     targetp_dict = defaultdict(str)
     other_mmseqs_data = defaultdict(dict)  # For other MMseqs databases
@@ -31,7 +31,6 @@ def main():
         'iprscan': '',
         'signalp': '',
         'targetp': '',
-        'hmmer': '',
         'multiloc': '',
         'ncbidata': ''
     }
@@ -50,8 +49,6 @@ def main():
                 other_files['signalp'] = line
             elif basename.endswith('_summary.targetp2'):
                 other_files['targetp'] = line
-            elif basename.endswith('.domtblout'):
-                other_files['hmmer'] = line
             elif basename.endswith('_ml2.txt'):
                 other_files['multiloc'] = line
             elif basename.endswith('.prot'):
@@ -144,17 +141,6 @@ def main():
                     other_mmseqs_data[gene][database_name] = [subject, evalue, bit_score]
 
 
-    # HMMER
-    print("Processing HMMER data...")
-    with open(other_files['hmmer'], 'r') as hmmerfile:
-        for line in hmmerfile:
-            if not line.startswith('#'):
-                fields = line.strip().split()
-                gene = fields[3]
-                all_genes.add(gene)
-                accession = fields[1]
-                hmmer_dict[gene].append(accession)
-
     # IPRScan
     print("Processing IPRScan data...")
     with open(other_files['iprscan'], 'r') as iprscanfile:
@@ -166,6 +152,8 @@ def main():
             go_terms = fields[13]
             if ipr:
                 ipr_dict[gene].add(ipr)
+            if fields[3] == 'Pfam':    # InterProScan applies the cut-off of each Pfam family
+                pfam_dict[gene].append((int(fields[6]), fields[4]))
             if go_terms:
                 for go_term in go_terms.split('|'):
                     if 'GO:' in go_term:
@@ -196,7 +184,7 @@ def main():
             "MULTILOC",
             "IPRSCAN GO",
             "IPRSCAN IPR",
-            "Hmmer Pfam"
+            "IPRSCAN Pfam"
         ])
         writer.writerow(header)
 
@@ -221,7 +209,8 @@ def main():
                 multiloc_dict.get(gene, "N/A"),
                 ";".join(sorted(go_dict.get(gene, ["N/A"]))),
                 ";".join(sorted(ipr_dict.get(gene, ["N/A"]))),
-                ";".join(hmmer_dict.get(gene, ["N/A"]))
+                # each domain once, in the order of the protein
+                ";".join(dict.fromkeys(acc for _, acc in sorted(pfam_dict.get(gene, [(0, "N/A")]))))
             ])
             writer.writerow(row)
 

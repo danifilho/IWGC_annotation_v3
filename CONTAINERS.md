@@ -13,7 +13,6 @@ Public images are pulled from their original source by `setup.sh`, fixed by dige
 | `quay.io/biocontainers/bedtools` | 2.31.1--h13024bc_3 | soft-masking | `sha256:ffcd7aa5cd028e8156b8412cc4c88e4f7c4bfa44c4da24ac2737f82116940559` |
 | `quay.io/biocontainers/feelnc` | 0.2--pl526_0 | lncRNAs (optional) | `sha256:80753a45c717c2b2d1dededfe2732baa3cea54b12e8a73d1f48542bdef8480fd` |
 | `quay.io/biocontainers/gffread` | 0.12.7--h077b44d_6 | protein and CDS sequences | `sha256:f603c5f4c8fff454ab282e917068d91060794e1daa798cbde0c125ade72f189d` |
-| `quay.io/biocontainers/hmmer` | 3.3--he1b5a44_0 | Pfam | `sha256:af0e8cc56d080e9cc6ce877f5bca8df5c3fb6b479242999f3c04be6cf959f831` |
 | `quay.io/biocontainers/infernal` | 1.1.5--pl5321h031d066_2 | Rfam ncRNAs (optional) | `sha256:96b4eeaf9b96abbfecde16e5b0aa0d323bbd7db38b70341590f2253c7ab4c8ae` |
 | `quay.io/biocontainers/mmseqs2` | 13.45111--h95f258a_1 | protein searches | `sha256:469669da0f218c3e5bfb2681c0815a8b16b468b73f0ba902de5ad50b10103644` |
 | `quay.io/biocontainers/pybarrnap` | 0.5.1--pyhdfd78af_0 | rRNAs (optional) | `sha256:e89130dd359b71f5f32a5c47bae1988f2edc36422b9176c8dba7b2d97e2fc6e5` |

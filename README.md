@@ -6,7 +6,7 @@ Structural and functional genome annotation for the **International Weed Genomic
 |---|---|---|
 | **Pre-processing** (`pre_processing_IWGC.py`, BRAKER4 only) | trim Illumina RNA-seq: FastQC → fastp → FastQC → MultiQC | trimmed read pairs, QC reports |
 | **Structural** | **EDTA** TE annotation → bedtools soft-mask → **BRAKER4** with proteins + trimmed **Illumina RNA-seq** and/or **PacBio Iso-Seq** reads (IsoSeq mode, or dual mode with both); BRAKER3 for proteins only (or with `--predictor braker3`) → optional **Helixer** genes at loci BRAKER missed → GFF3 with IWGC gene IDs (+ optional UTRs) → BUSCO; optional ncRNA genes (tRNAscan-SE, barrnap, Infernal/Rfam, FEELnc) in a second GFF3 | `<SP>.v3.gff3`, proteins, CDS, BUSCO (+ `<SP>.v3.with_ncRNA.gff3`) |
-| **Functional** | MMseqs2 (NCBI, UniRef50, herbicide resistance), InterProScan, Pfam, TargetP, MultiLoc2, optional SignalP | `functional_annotation.tsv`, IWGC-format `<SP>.functional.gff3` |
+| **Functional** | MMseqs2 (NCBI, UniRef50, herbicide resistance), InterProScan (with Pfam), TargetP, MultiLoc2, optional SignalP | `functional_annotation.tsv`, IWGC-format `<SP>.functional.gff3` |
 
 On *Phalaris minor* (4.9 Gb, allotetraploid), BRAKER3 reached the same BUSCO completeness as the earlier MAKER pipeline (**95.9 % vs 96.1 %**) in **~11 h instead of ~5 days**.
 
@@ -64,7 +64,7 @@ Continue (download what is missing, write the configs)? [Y/n]
 If an input is missing or unclear (no genome, two genome files, no species code), it says what to put where and stops. `./setup.sh --check` only shows what it found. Then it:
 - creates the conda environment `iwgc` (`environment.yml`);
 - pulls the container images, each fixed by its sha256 digest ([CONTAINERS.md](CONTAINERS.md)); EDTA and MultiLoc2 are built from the recipes in `*/containers/`, which needs `--fakeroot`;
-- downloads OrthoDB Viridiplantae, the BUSCO lineage, the Helixer model, Rfam (`ncrna`), UniRef50, Pfam-A and the InterProScan data (large);
+- downloads OrthoDB Viridiplantae, the BUSCO lineage, the Helixer model, Rfam (`ncrna`), UniRef50 and the InterProScan data (large);
 - for BRAKER4, installs its workflow and environment;
 - writes both `config.yaml` files and the run scripts for this machine (SLURM when `sbatch` is there);
 - ends with a dry run of both modules and a list of anything still missing.
@@ -102,14 +102,15 @@ NCBI GeneIDs (the `Dbxref` of the functional GFF3) are filled by the `ncbi_genei
 | `structural/final_outputs/<SP>.v3.with_ncRNA.gff3` | (`ncrna: true`) the same genes + ncRNA genes (`ncRNA_gene` → `tRNA`, `rRNA`, `snoRNA`, ... → `exon`; IDs with `n`, e.g. `MySpChr01n000010`); counts in `<SP>.v3.ncRNA_summary.tsv` |
 | `structural/final_outputs/<SP>.v3.{proteins,cds,longest.proteins}.fa` | sequences |
 | `structural/busco_outputs/<SP>.v3.busco_summary.txt` | BUSCO |
-| `functional/functional_outputs/functional_annotation.tsv` | one row per protein: position, NCBI / UniRef50 / herbicide-resistance hits, InterPro, GO, Pfam, SignalP (`not run` without a copy of it), TargetP, MultiLoc2 |
-| `functional/functional_outputs/<SP>.functional.gff3` | **release GFF3**: structure + `Dbxref`, `Ontology_term`, `Note` per gene ([format](https://github.com/danifilho/IWGC_annotation_v3/wiki/Functional-GFF3)) |
+| `functional/functional_outputs/functional_annotation.tsv` | one row per protein: position, NCBI / UniRef50 / herbicide-resistance hits, InterPro, GO, Pfam (from InterProScan), SignalP (`not run` without a copy of it), TargetP, MultiLoc2 |
+| `functional/functional_outputs/<SP>.functional.gff3` | **release GFF3**: structure + `Dbxref`, `Ontology_term`, `pfam`, `Note` per gene ([format](https://github.com/danifilho/IWGC_annotation_v3/wiki/Functional-GFF3)) |
 
 Every output: [Running and outputs](https://github.com/danifilho/IWGC_annotation_v3/wiki/Running-and-Outputs). Example results for *P. minor*: [`results/PhaMi/`](results/PhaMi/).
 
 ## 5. Repository layout
 
 ```
+VERSION          version of the pipeline (`./setup.sh --version`)
 CONTAINERS.md    every container image, with version and digest
 setup.sh         prepares a project (environment, images, databases, configs)
 environment.yml  conda environment (Snakemake + helpers)

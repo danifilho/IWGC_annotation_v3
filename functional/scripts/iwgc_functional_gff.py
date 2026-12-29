@@ -6,6 +6,8 @@ Functional information goes on the GENE line:
   ID=SalTrChr01Ag000010;Name=SalTrChr01Ag000010;
   Dbxref=XP_021720546.1:110688150:786.0            NCBI best hit : GeneID : bitscore
   Ontology_term=GO:0003700%2CGO:0005667            InterProScan GO terms
+  pfam=PF02319,PF16421                             InterProScan Pfam domains, in protein order
+                                                   (left out when there is none)
   Note=transcription factor E2FB-like [Chenopodium quinoa]:(InterPro|IPR015633|E2F Family)
        NCBI description of the best hit, then the best InterProScan match
        (an InterPro entry if any; otherwise a member-database signature)
@@ -43,7 +45,7 @@ def parse_attrs(s):
     return d
 
 def read_tsv(path):
-    """functional_annotation.tsv -> {mRNA id: (subject, bitscore, description, [GO])}"""
+    """functional_annotation.tsv -> {mRNA id: (subject, bitscore, description, [GO], [Pfam])}"""
     out = {}
     with open(path) as fh:
         header = fh.readline().rstrip('\n').split('\t')
@@ -51,6 +53,7 @@ def read_tsv(path):
         i_desc = col.get('NCBI DESCRIPTION', 1)
         i_ncbi = next((i for n, i in col.items() if n.startswith('NCBI Subject')), 2)
         i_go = col.get('IPRSCAN GO', 8)
+        i_pfam = col.get('IPRSCAN Pfam')
         for line in fh:
             f = line.rstrip('\n').split('\t')
             if len(f) <= max(i_desc, i_ncbi, i_go):
@@ -67,7 +70,8 @@ def read_tsv(path):
                     m = re.match(r'(GO:\d+)', g.strip())
                     if m and m.group(1) not in gos:
                         gos.append(m.group(1))
-            out[f[0]] = (subject, bits, desc, gos)
+            pfam = [x for x in f[i_pfam].split(';') if x.startswith('PF')] if i_pfam is not None and len(f) > i_pfam else []
+            out[f[0]] = (subject, bits, desc, gos, pfam)
     return out
 
 def best_interpro(path):
@@ -126,6 +130,7 @@ def main():
     ap.add_argument('--species', required=True)
     ap.add_argument('--version', default='v3')
     ap.add_argument('--source', default='')
+    ap.add_argument('--pipeline-version', default='')
     ap.add_argument('--tools', default='InterProScan, MultiLoc2, MMseqs2')
     ap.add_argument('--geneid-map')
     a = ap.parse_args()
@@ -147,9 +152,9 @@ def main():
     out = sys.stdout
     out.write('##gff-version 3\n')
     out.write(f"##Generated using iwgc_functional_gff.py, {a.species}_{a.version}, {datetime.datetime.now().isoformat(sep=' ', timespec='seconds')}\n")
-    out.write(f"##Project Name : {a.species}\n##Job Name  : IWGC Annotation Pipeline\n##Tool      : {a.tools}\n")
+    out.write(f"##Project Name : {a.species}\n##Job Name  : {('IWGC Annotation Pipeline ' + a.pipeline_version).strip()}\n##Tool      : {a.tools}\n")
 
-    n = {'gene': 0, 'hit': 0, 'unknown': 0, 'go': 0, 'ipr': 0, 'geneid': 0}
+    n = {'gene': 0, 'hit': 0, 'unknown': 0, 'go': 0, 'pfam': 0, 'ipr': 0, 'geneid': 0}
     with open(a.gff) as fh:
         for line in fh:
             if line.startswith('#') or not line.strip():
@@ -165,7 +170,7 @@ def main():
                 gid = at.get('ID', '')
                 attrs = [f"ID={gid}", f"Name={at.get('Name', gid)}"]
                 mid = gene_ann.get(gid)
-                subject, bits, desc, gos = func.get(mid, (None, None, None, []))
+                subject, bits, desc, gos, pfam = func.get(mid, (None, None, None, [], []))
                 if subject:
                     n['hit'] += 1
                     geneid = gid_map.get(subject) or gid_map.get(subject.split('.')[0])
@@ -178,6 +183,9 @@ def main():
                 if gos:
                     n['go'] += 1
                     attrs.append("Ontology_term=" + '%2C'.join(gos))
+                if pfam:
+                    n['pfam'] += 1
+                    attrs.append("pfam=" + ','.join(pfam))
                 if subject:
                     note = enc(desc) if desc else 'Unknown Protein'
                     if mid in ipr:
@@ -197,7 +205,7 @@ def main():
     g = max(n['gene'], 1)
     sys.stderr.write(
         f"genes: {n['gene']}  with NCBI hit: {n['hit']} ({100*n['hit']/g:.1f}%)  "
-        f"Unknown Protein: {n['unknown']}  with GO: {n['go']}  "
+        f"Unknown Protein: {n['unknown']}  with GO: {n['go']}  with Pfam: {n['pfam']}  "
         f"Note with InterProScan match: {n['ipr']}  Dbxref with GeneID: {n['geneid']}\n")
 
 if __name__ == '__main__':
