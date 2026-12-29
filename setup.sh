@@ -139,21 +139,26 @@ MISSING=()
 abspath() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")"); }
 fetch() {  # fetch URL FILE: FILE appears only when the download is complete
   # a cut download continues where it stopped (FILE.part), also in a later run of setup.sh
-  local try rc bar=--progress=dot:giga
+  # it gives up after 10 tries in a row that bring nothing new (servers can refuse connections for minutes)
+  local try=1 rc size best=0 wait bar=--progress=dot:giga
   [ -t 2 ] && bar="-q --show-progress"
-  for try in 1 2 3 4 5; do
-    [ $try = 1 ] || { echo "download interrupted, try $try of 5: $1" >&2; sleep $((try * ${FETCH_WAIT:-10})); }
+  while [ $try -le 10 ]; do
     rc=0
     if command -v wget >/dev/null 2>&1; then wget $bar -c --tries=1 --timeout=60 -O "$2.part" "$1" || rc=$?
     else curl -fL --connect-timeout 60 --speed-limit 1000 --speed-time 60 -C - -o "$2.part" "$1" || rc=$?; fi
     if [ $rc != 0 ]; then
       # curl cannot continue (server without ranges, or nothing left to get): start again
+      size=$(stat -c %s "$2.part" 2>/dev/null || echo 0)
+      if [ "$size" -gt "$best" ]; then best=$size; try=1; else try=$((try + 1)); fi
       command -v wget >/dev/null 2>&1 || case $rc in 22|33|36) rm -f "$2.part" ;; esac
+      [ $try -le 10 ] || break
+      wait=$((try * ${FETCH_WAIT:-10})); [ $wait -le 60 ] || wait=60
+      echo "download interrupted ($size bytes so far), trying again in $wait s: $1" >&2; sleep $wait
       continue
     fi
     # the whole file is there; .gz files carry a checksum
     if [[ "$1" != *.gz ]] || gzip -t "$2.part" 2>/dev/null; then mv "$2.part" "$2"; return 0; fi
-    echo "damaged download, starting again: $1" >&2; rm -f "$2.part"
+    echo "damaged download, starting again: $1" >&2; rm -f "$2.part"; try=$((try + 1))
   done
   echo "could not download $1" >&2
   return 1
