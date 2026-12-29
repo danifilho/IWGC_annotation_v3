@@ -128,9 +128,30 @@ say()  { printf '\n== %s\n' "$*"; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; MISSING+=("$*"); }
 MISSING=()
 abspath() { (cd "$(dirname "$1")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$1")"); }
-fetch() {  # fetch URL FILE
-  if command -v wget >/dev/null 2>&1; then wget -q --show-progress -O "$2.part" "$1"; else curl -fL -o "$2.part" "$1"; fi
-  mv "$2.part" "$2"
+fetch() {  # fetch URL FILE: FILE appears only when the download is complete
+  # a cut download continues where it stopped (FILE.part), also in a later run of setup.sh
+  local try rc bar=--progress=dot:giga
+  [ -t 2 ] && bar="-q --show-progress"
+  for try in 1 2 3 4 5; do
+    [ $try = 1 ] || { echo "download interrupted, try $try of 5: $1" >&2; sleep $((try * ${FETCH_WAIT:-10})); }
+    rc=0
+    if command -v wget >/dev/null 2>&1; then wget $bar -c --tries=1 --timeout=60 -O "$2.part" "$1" || rc=$?
+    else curl -fL --connect-timeout 60 --speed-limit 1000 --speed-time 60 -C - -o "$2.part" "$1" || rc=$?; fi
+    if [ $rc != 0 ]; then
+      # curl cannot continue (server without ranges, or nothing left to get): start again
+      command -v wget >/dev/null 2>&1 || case $rc in 22|33|36) rm -f "$2.part" ;; esac
+      continue
+    fi
+    # the whole file is there; .gz files carry a checksum
+    if [[ "$1" != *.gz ]] || gzip -t "$2.part" 2>/dev/null; then mv "$2.part" "$2"; return 0; fi
+    echo "damaged download, starting again: $1" >&2; rm -f "$2.part"
+  done
+  echo "could not download $1" >&2
+  return 1
+}
+fetch_gunzip() {  # fetch_gunzip URL.gz FILE: download and decompress; FILE appears only when complete
+  [ -s "$2.gz" ] && gzip -t "$2.gz" 2>/dev/null || { rm -f "$2.gz"; fetch "$1" "$2.gz" || return 1; }
+  gunzip -c "$2.gz" > "$2.tmp" && mv "$2.tmp" "$2" && rm -f "$2.gz"
 }
 place() {  # place SRC DEST_DIR: hard link if possible, else copy
   local src; src=$(abspath "$1"); mkdir -p "$2"
@@ -329,8 +350,8 @@ if $DO_S; then
     if [ ! -s "$S/inputs/$ODB_FA" ]; then
       if $SKIP_DL; then warn "OrthoDB Viridiplantae missing: $S/inputs/$ODB_FA"
       else echo "downloading OrthoDB v$ODB Viridiplantae"
-        fetch "https://bioinf.uni-greifswald.de/bioinf/partitioned_odb$ODB/Viridiplantae.fa.gz" "$S/inputs/$ODB_FA.gz"
-        gunzip -f "$S/inputs/$ODB_FA.gz"; fi
+        fetch_gunzip "https://bioinf.uni-greifswald.de/bioinf/partitioned_odb$ODB/Viridiplantae.fa.gz" "$S/inputs/$ODB_FA" \
+          || warn "OrthoDB download failed: run setup.sh again (it continues where it stopped)"; fi
     fi
     PF+=("$ODB_FA")
   fi
@@ -384,11 +405,15 @@ if $DO_S; then
       else
         mkdir -p "$RF"; U=https://ftp.ebi.ac.uk/pub/databases/Rfam/CURRENT
         echo "downloading Rfam"
-        [ -s "$RF/Rfam.cm" ] || { fetch "$U/Rfam.cm.gz" "$RF/Rfam.cm.gz" && gunzip -f "$RF/Rfam.cm.gz"; }
-        [ -s "$RF/Rfam.clanin" ] || fetch "$U/Rfam.clanin" "$RF/Rfam.clanin"
-        [ -s "$RF/family.txt" ] || { fetch "$U/database_files/family.txt.gz" "$RF/family.txt.gz" && gunzip -f "$RF/family.txt.gz"; }
-        [ -e "$S/images/infernal.sif" ] && $SING exec -B "$S" "$S/images/infernal.sif" cmpress -F "$RF/Rfam.cm" >/dev/null \
-          || warn "could not index Rfam.cm (cmpress); the ncrna_cmscan step will do it"
+        ok=true
+        [ -s "$RF/Rfam.cm" ] || fetch_gunzip "$U/Rfam.cm.gz" "$RF/Rfam.cm" || ok=false
+        [ -s "$RF/Rfam.clanin" ] || fetch "$U/Rfam.clanin" "$RF/Rfam.clanin" || ok=false
+        [ -s "$RF/family.txt" ] || fetch_gunzip "$U/database_files/family.txt.gz" "$RF/family.txt" || ok=false
+        if ! $ok; then warn "Rfam download failed: run setup.sh again (it continues where it stopped)"
+        elif [ -e "$S/images/infernal.sif" ]; then
+          $SING exec -B "$S" "$S/images/infernal.sif" cmpress -F "$RF/Rfam.cm" >/dev/null \
+            || { rm -f "$RF"/Rfam.cm.i1?; warn "could not index Rfam.cm (cmpress); the ncrna_cmscan step will do it"; }
+        fi
       fi
     fi
     SET+=(rfam_dir="rfam")
@@ -535,27 +560,48 @@ if $DO_F; then
   fi
   [ -s "$D/current/GenomesDatabase.v1.fixed.prot" ] || warn "IWGC NCBI database missing: $D/current/GenomesDatabase.v1.fixed.prot (give --iwgc-db)"
   [ -s "$D/herb_res_prots/total_KO_labeled.fasta" ] || warn "herbicide-resistance database missing: $D/herb_res_prots/total_KO_labeled.fasta (give --iwgc-db)"
-  if [ ! -s "$D/mmseqs_db/uniref50.dbtype" ] && [ ! -s "$D/mmseqs_db/uniref50" ]; then
+  # databases are made in a .part folder and moved when complete, so an interrupted setup.sh leaves no half database
+  if [ ! -s "$D/mmseqs_db/uniref50.dbtype" ]; then
     if $SKIP_DL || [ ! -e "$F/images/mmseqs2.sif" ]; then warn "UniRef50 missing: $D/mmseqs_db/uniref50"
-    else echo "downloading UniRef50 (MMseqs2 database; large, takes hours)"; mkdir -p "$D/mmseqs_db"
-      $SING exec -B "$F" "$F/images/mmseqs2.sif" mmseqs databases UniRef50 "$D/mmseqs_db/uniref50" "$PROJECT/tmp/mmseqs_dl" --threads "$CORES" \
-        || warn "UniRef50 download failed"; rm -rf "$PROJECT/tmp/mmseqs_dl"; fi
+    else echo "downloading UniRef50 (MMseqs2 database; large, takes hours)"; rm -rf "$D/mmseqs_db.part"; mkdir -p "$D/mmseqs_db" "$D/mmseqs_db.part"
+      if $SING exec -B "$F" -B "$PROJECT/tmp" "$F/images/mmseqs2.sif" mmseqs databases UniRef50 "$D/mmseqs_db.part/uniref50" "$PROJECT/tmp/mmseqs_dl" --threads "$CORES" \
+         && [ -s "$D/mmseqs_db.part/uniref50.dbtype" ]; then mv -f "$D/mmseqs_db.part"/* "$D/mmseqs_db/"
+      else warn "UniRef50 download failed: run setup.sh again"; fi
+      rm -rf "$PROJECT/tmp/mmseqs_dl" "$D/mmseqs_db.part"; fi
   fi
   if [ ! -s "$D/Pfam-A.hmm.h3m" ]; then
     if $SKIP_DL || [ ! -e "$F/images/hmmer3.sif" ]; then warn "Pfam-A missing: $D/Pfam-A.hmm"
     else echo "downloading Pfam-A"
-      fetch https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz "$D/Pfam-A.hmm.gz" && gunzip -f "$D/Pfam-A.hmm.gz" \
-        && $SING exec -B "$F" "$F/images/hmmer3.sif" hmmpress -f "$D/Pfam-A.hmm" >/dev/null || warn "Pfam-A download/hmmpress failed"; fi
+      mkdir -p "$D/Pfam.part"
+      { [ -s "$D/Pfam.part/Pfam-A.hmm" ] || fetch_gunzip https://ftp.ebi.ac.uk/pub/databases/Pfam/current_release/Pfam-A.hmm.gz "$D/Pfam.part/Pfam-A.hmm"; } \
+        && $SING exec -B "$F" "$F/images/hmmer3.sif" hmmpress -f "$D/Pfam.part/Pfam-A.hmm" >/dev/null \
+        && mv -f "$D/Pfam.part"/Pfam-A.hmm* "$D/" && rmdir "$D/Pfam.part" \
+        || warn "Pfam-A download/hmmpress failed: run setup.sh again (it continues where it stopped)"; fi
   fi
-  IPR=interproscan-5.77-108.0
+  IPR=interproscan-5.77-108.0; IPR_MB=34240
+  # complete = size of all data files of this release, without the index files (a cut
+  # download of an older setup.sh left a folder that looked ready)
+  ipr_ok() { [ "$(find -L "$1/data" -type f ! -name '*.h3[fimp]' -printf '%s\n' 2>/dev/null | awk '{ n += $1 } END { printf "%.0f", n / 1e6 }')" -ge "$IPR_MB" ]; }
+  if [ -d "$D/$IPR/data" ] && [ ! -e "$D/$IPR.complete" ]; then
+    echo "checking the InterProScan data"
+    if ipr_ok "$D/$IPR"; then touch "$D/$IPR.complete"
+    elif $SKIP_DL; then warn "InterProScan data incomplete: $D/$IPR"
+    else
+      mv "$D/$IPR" "$D/$IPR.incomplete.$(date +%Y%m%d%H%M%S)"
+      echo "WARNING: the InterProScan data were incomplete: moved to $D/$IPR.incomplete.* (you can delete it)" >&2
+    fi
+  fi
   if [ ! -d "$D/$IPR/data" ]; then
     if $SKIP_DL; then warn "InterProScan data missing: $D/$IPR/data"
-    else echo "downloading InterProScan 5.77-108.0 data (large)"
-      fetch "https://ftp.ebi.ac.uk/pub/software/unix/iprscan/5/5.77-108.0/$IPR-64-bit.tar.gz" "$PROJECT/tmp/$IPR.tar.gz" \
-        && tar -xzf "$PROJECT/tmp/$IPR.tar.gz" -C "$D" && rm -f "$PROJECT/tmp/$IPR.tar.gz" \
-        && (cd "$D/$IPR" && $SING exec -B "$D/$IPR/data:/opt/interproscan/data" "$F/images/iprscan.sif" \
+    else echo "downloading InterProScan 5.77-108.0 data (7 GB, 35 GB unpacked)"
+      TGZ=$PROJECT/tmp/$IPR.tar.gz; X=$D/interproscan.part
+      rm -rf "$X"; mkdir -p "$X"
+      { [ -s "$TGZ" ] || fetch "https://ftp.ebi.ac.uk/pub/software/unix/iprscan/5/5.77-108.0/$IPR-64-bit.tar.gz" "$TGZ"; } \
+        && tar -xzf "$TGZ" -C "$X" && ipr_ok "$X/$IPR" \
+        && (cd "$X/$IPR" && $SING exec -B "$X/$IPR/data:/opt/interproscan/data" "$F/images/iprscan.sif" \
               bash -c "cd /opt/interproscan && python3 setup.py -f interproscan.properties") \
-        || warn "InterProScan data download/indexing failed"
+        && mv "$X/$IPR" "$D/$IPR" && touch "$D/$IPR.complete" && rm -rf "$X" "$TGZ" \
+        || { rm -rf "$X"; warn "InterProScan data download/indexing failed: run setup.sh again (it continues where it stopped)"; }
     fi
   fi
   CFG "$F/config.yaml" "${SET[@]}"
