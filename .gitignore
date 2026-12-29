@@ -34,3 +34,4 @@ tmp/
 /tools/
 setup_*.log
 /functional/tools/
+/structural/tools/

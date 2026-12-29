@@ -11,6 +11,7 @@ Public images are pulled from their original source by `setup.sh`, fixed by dige
 | `interpro/interproscan` | 5.77-108.0 | InterProScan | `sha256:e9483dc0f22c6da38043ee05d35cc7e5b895c3386fa21d7895b97658e9a7fcf6` |
 | `quay.io/biocontainers/agat` | 1.4.0--pl5321hdfd78af_0 | AGAT, longest isoform | `sha256:00cc547aaf4b0e9d91a68c70044d4d34b074980485a2bd7c449b35e5deea49a1` |
 | `quay.io/biocontainers/bedtools` | 2.31.1--h13024bc_3 | soft-masking | `sha256:ffcd7aa5cd028e8156b8412cc4c88e4f7c4bfa44c4da24ac2737f82116940559` |
+| `quay.io/biocontainers/edta` | 1.9.6--hdfd78af_2 | EDTA | `sha256:59b88cd42727f4e4cfe61a1635adaf4e75acdf5c98fae2eb63bf20750a28f1d1` |
 | `quay.io/biocontainers/feelnc` | 0.2--pl526_0 | lncRNAs (optional) | `sha256:80753a45c717c2b2d1dededfe2732baa3cea54b12e8a73d1f48542bdef8480fd` |
 | `quay.io/biocontainers/gffread` | 0.12.7--h077b44d_6 | protein and CDS sequences | `sha256:f603c5f4c8fff454ab282e917068d91060794e1daa798cbde0c125ade72f189d` |
 | `quay.io/biocontainers/infernal` | 1.1.5--pl5321h031d066_2 | Rfam ncRNAs (optional) | `sha256:96b4eeaf9b96abbfecde16e5b0aa0d323bbd7db38b70341590f2253c7ab4c8ae` |
@@ -30,14 +31,14 @@ Public images are pulled from their original source by `setup.sh`, fixed by dige
 |---|---|
 | TargetP 2.0 | downloaded from its [authors' repository](https://github.com/JJAlmagro/TargetP-2.0), checked by `sha256:e3767a5b674233be6d19b7f8f67826c096ccdec16d607329a6eb758055142cfe` |
 | SignalP 5.0b (optional) | your own copy; it may not be shared |
+| GNU grep, sed, gawk, findutils | conda-forge, installed in `structural/tools/gnu-tools/`: the EDTA image has only reduced versions of them |
 
 ## Built by `setup.sh` on your machine
 
-No ready image does the job, so these come from a recipe in this repository on top of a public base image, also fixed by digest.
+No ready image does the job, so this one comes from a recipe in this repository on top of a public base image, also fixed by digest.
 
 | Image | Recipe | Why |
 |---|---|---|
-| `EDTA.sif` (EDTA 1.9.6) | `structural/containers/EDTA_1.9.6.def` | the public Biocontainers image plus GNU grep, sed, gawk and findutils: EDTA fails with the grep of that image |
 | `multiloc2_v3.img` (MultiLoc2) | `functional/containers/multiloc2.def` | MultiLoc2 from [NDHall/MultiLoc2-1](https://github.com/NDHall/MultiLoc2-1), commit `9e03855`, with LIBSVM 3.24 and BLAST+ 2.9.0 |
 
 ## BRAKER4

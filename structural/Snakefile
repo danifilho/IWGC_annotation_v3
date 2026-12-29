@@ -108,8 +108,8 @@ rule all:
 # softmasked_genome = an already soft-masked genome: both are skipped.
 rule edta:
     # EDTA writes <genome file name>.mod.EDTA.* into its working directory.
-    # images/EDTA.sif needs GNU grep/sed/gawk: the plain biocontainers image
-    # (busybox grep) breaks EDTA.
+    # The public image has reduced (busybox) grep, sed, awk and find; setup.sh
+    # installs the GNU ones in tools/gnu-tools and they come first on PATH here.
     input:
         genome=GENOME,
         cds=f"inputs/{config['edta_cds']}" if config.get("edta_cds") else []
@@ -137,6 +137,8 @@ rule edta:
         "logs/edta.log"
     shell:
         """
+        export PATH={V}/tools/gnu-tools/bin:$PATH
+        echo abc | grep -oP 'a(?=b)' > /dev/null || {{ echo "ERROR: EDTA needs GNU grep: run setup.sh again (tools/gnu-tools)" >&2; exit 1; }}
         mkdir -p {V}/edta_outputs {V}/logs
         cd {V}/edta_outputs
         # --anno 1: whole-genome TE annotation (TEanno.gff3); --evaluate 0: the

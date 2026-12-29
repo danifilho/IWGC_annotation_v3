@@ -63,7 +63,7 @@ Continue (download what is missing, write the configs)? [Y/n]
 
 If an input is missing or unclear (no genome, two genome files, no species code), it says what to put where and stops. `./setup.sh --check` only shows what it found. Then it:
 - creates the conda environment `iwgc` (`environment.yml`);
-- pulls the container images, each fixed by its sha256 digest ([CONTAINERS.md](CONTAINERS.md)); EDTA and MultiLoc2 are built from the recipes in `*/containers/`, which needs `--fakeroot`;
+- pulls the container images, each fixed by its sha256 digest ([CONTAINERS.md](CONTAINERS.md)); only MultiLoc2 is built on your machine, from `functional/containers/multiloc2.def`, which needs `--fakeroot`;
 - downloads OrthoDB Viridiplantae, the BUSCO lineage, the Helixer model, Rfam (`ncrna`), UniRef50 and the InterProScan data (large);
 - for BRAKER4, installs its workflow and environment;
 - writes both `config.yaml` files and the run scripts for this machine (SLURM when `sbatch` is there);
@@ -116,7 +116,7 @@ setup.sh         prepares a project (environment, images, databases, configs)
 environment.yml  conda environment (Snakemake + helpers)
 common/          run.sh (copied into each module), configure.py (config editing), detect_inputs.py (finds the inputs)
 preprocessing/   pre_processing_IWGC.py (RNA-seq trimming), pre_processing_IWGC.sb
-structural/      Snakefile, config.yaml, inputs/ (your inputs), scripts/, containers/ (EDTA recipe), patches/
+structural/      Snakefile, config.yaml, inputs/ (your inputs), scripts/, patches/
 functional/      Snakefile, config.yaml, databases/, inputs/, scripts/, containers/ (MultiLoc2 recipe)
 results/PhaMi/   example outputs (GFF3, TSV, BUSCO, comparisons)
 ```

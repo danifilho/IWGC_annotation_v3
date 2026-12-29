@@ -478,7 +478,17 @@ if $DO_S; then
   $HAS_ISOSEQ && pull "$S" minimap2.sif docker://staphb/minimap2:2.26@sha256:d55a610b5d299e3b0c1cf8adee9ca8fb0336dfb970b1bff16b477fab19750076
   if ! $HAS_SOFTMASKED; then
     pull "$S" bedtools.sif docker://quay.io/biocontainers/bedtools:2.31.1--h13024bc_3@sha256:ffcd7aa5cd028e8156b8412cc4c88e4f7c4bfa44c4da24ac2737f82116940559
-    build "$S" EDTA.sif "$REPO/structural/containers/EDTA_1.9.6.def"
+    pull "$S" EDTA.sif docker://quay.io/biocontainers/edta:1.9.6--hdfd78af_2@sha256:59b88cd42727f4e4cfe61a1635adaf4e75acdf5c98fae2eb63bf20750a28f1d1
+    # that image has reduced (busybox) grep, sed, awk and find: rule edta puts these GNU ones first on PATH
+    if [ ! -x "$S/tools/gnu-tools/bin/grep" ]; then
+      if $SKIP_DL; then warn "GNU tools for EDTA missing: $S/tools/gnu-tools"
+      else
+        echo "installing GNU grep, sed, gawk and findutils for EDTA"
+        rm -rf "$S/tools/gnu-tools"; mkdir -p "$S/tools"
+        conda create -y -q -p "$S/tools/gnu-tools" --override-channels -c conda-forge grep=3.12 sed=4.10 gawk=5.4.2 findutils=4.10.0 >"$PROJECT/tmp/gnu_tools.log" 2>&1 \
+          || { rm -rf "$S/tools/gnu-tools"; warn "could not install the GNU tools for EDTA (log: $PROJECT/tmp/gnu_tools.log): run setup.sh again"; }
+      fi
+    fi
   fi
   if $HELIXER; then
     pull "$S" helixer.sif docker://gglyptodon/helixer-docker:helixer_v0.3.7_cuda_12.2.2-cudnn8_1@sha256:ed798e8470876a7ed237c3727bd5df40acd602ceadcb3a9c4e0bfecfca5e648e
