@@ -35,3 +35,6 @@ tmp/
 setup_*.log
 /functional/tools/
 /structural/tools/
+/functional/*.agat.log
+/structural/.RepeatMaskerCache/
+/structural/.keras/
